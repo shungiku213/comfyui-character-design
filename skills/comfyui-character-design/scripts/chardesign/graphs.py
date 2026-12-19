@@ -16,7 +16,9 @@ DEFAULT_NEGATIVE = (
 FRONT_NEGATIVE_EXTRA = (
     "from side, from behind, looking away, looking to the side, dynamic pose, action pose, "
     "wind, floating hair, floating clothes, shadow, drop shadow, multiple views, "
-    "weapon, holding weapon, holding"
+    "weapon, holding weapon, holding, "
+    # ControlNet の黒い骨格画像に引っぱられて、黒背景・スポットライトになることがある（4枚中1枚）
+    "black background, dark background, gradient background, spotlight"
 )
 
 
@@ -109,6 +111,15 @@ VIEW_PROMPTS = {
     "face_right": "<sks> right side view eye-level shot close-up" + WHITE_BG,
 }
 FACE_VIEWS = ("face_front", "face_right")
+DISTANCES = ("medium shot", "wide shot")
+
+
+def view_prompt(view, distance="medium shot"):
+    """全身の向きは距離を選べる。大きな帽子や長い裾で頭・足が切れるときは wide shot にする。顔は close-up のまま。"""
+    p = VIEW_PROMPTS[view]
+    if view not in FACE_VIEWS:
+        p = p.replace("medium shot", distance)
+    return p
 
 BASEBODY_PROMPTS = {
     "mannequin": ("Remove the clothes and turn the character into a smooth, featureless mannequin-like base body "

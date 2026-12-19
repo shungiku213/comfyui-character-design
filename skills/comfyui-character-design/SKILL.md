@@ -33,7 +33,7 @@ python "<skill_dir>/scripts/run.py" <サブコマンド> ...
 ```
 - 初回だけ `python "<skill_dir>/scripts/run.py" setup` を実行する（`~/.config/comfyui-character-design/` に仮想環境を作って Pillow を入れ、設定ファイルを作る）。以後は run.py が自動でその仮想環境に切り替える。
 - `python` が Microsoft Store を開くだけのスタブなら、python.org 版の Python を入れてもらう。
-- 設定ファイル: `~/.config/comfyui-character-design/config.json`（サブPC・メインPCのURL、モデル名、`out_root`）。サブPCのIPが変わったら `sub.url` を書き換えてよい。
+- 設定ファイル: `~/.config/comfyui-character-design/config.json`。既定値と違う値だけを書く（既定値は `scripts/chardesign/config.py`）。サブPCのIPが変わったら `{"sub": {"url": "..."}}` の形で書き換えてよい。
 - 工程の最初に `check --server sub`（サブPCを使う工程）か `check --server main --start`（メインPCを使う工程）を実行する。メインPCの ComfyUI は止まっていれば自動で起動する。`missing` にモデルが出たら、ユーザーに伝えて止まる。
 - 1回の実行が数分を超えるとき（通常設定の仕上げ、候補が多いとき）はバックグラウンドで実行し、途中の出力で進み具合を伝える。
 
@@ -84,10 +84,12 @@ jobs.json:
 1. `front <id>`（既定6枚）。プロンプトは「人数 → safe → 配色タグ → ベースタグ → 正面の定型（全身・真正面・無表情）→ 白背景 → 品質」の順にスクリプトが組む。Aポーズの骨格画像はスクリプトが描いて ControlNet に渡す。
 2. Read で全部見て、`references/review-checklist.md` の「正面像」で確認する。正面像は横・背面・素体すべての元なので、妥協しない。
 3. 外れが多いとき:
-   - 色が違う → 効いていない色を `spec` の配色タグで `(red obi:1.2)` のように重みづけして記録し直す。
-   - 姿勢が崩れる・Aポーズにならない → `--cn-strength 1.0`。服や髪が硬くなりすぎたら 0.7。
-   - 足や頭が切れる → `--width 768 --height 1344`。
+   - 色が違う → 効いていない色を `spec` の配色タグで `(red obi:1.2)` のように重みづけして記録し直す（記録し直すと、それより前に作った候補は選べなくなるので作り直す）。
+   - 背景に色がつく → 別の候補を選ぶ。ControlNet を強めると背景に色がつきやすい（既定は強さ0.7・前半60%だけ）。シードによっては何度でも色がつくので、そのシードは捨てる。
+   - Aポーズにならない → `--cn-strength 0.85 --cn-end 0.8`。背景に色がつきやすくなるので候補を多めに。
+   - 帽子や頭飾りが上端にかかる → `--headroom 0.05`（骨格を下げて頭上を空ける）。上下に長いデザインは `--width 768 --height 1344`。
    - 今回だけタグを足す → `--extra "tag1, tag2"`。
+   - 頭上か足元の余白が少ない（`⚠`）ものも使えるが、横・背面で切れやすい（スクリプトが Qwen に渡す前に余白を足すが、元の余白が多いほど安全）。
 4. ユーザーと決めたら `pick <id> front <file>`。
 
 ## 4. 横・背面・顔（`/char-turnaround`）
@@ -95,6 +97,8 @@ jobs.json:
 
 1. 候補（高速設定: 1枚約20秒）: `turnaround <id>`。既定でシード3つ × 必要な向き（右横・背面、非対称なら左横も）＋顔（正面・右横）。各シードで全部の向きを同じシードで作る。
    - 向きを絞るとき: `--views back` / `--views right,back`。候補を増やすとき: `--seeds 5`。
+   - 正面像はスクリプトが頭上・足元に白い余白を足してから渡す（`_source_*.png`）。Qwen は入力の構図を保つので、余白がないと頭や足が切れる。
+   - それでも頭・足が切れる候補ばかりなら `--distance wide`。
 2. Read で全部見て、`references/review-checklist.md` の「横・背面」で確認する。向きごとに一番良いものを選んで、ユーザーに見せる（シードがそろっていなくてよい）。
 3. 仕上げ（通常設定: 1枚**約5分**）: `turnaround <id> --finalize <file> [<file> ...]`。同じ向き・シードで描き直し、細部がきれいになる。時間がかかるので、選んだものだけにし、バックグラウンドで実行する。仕上げで崩れることもあるので、仕上げ後も Read で確認する。
 4. 向きごとに `pick <id> turnaround <file>`。高速のままでも選べるが、警告が出る。

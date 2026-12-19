@@ -55,7 +55,24 @@ class TagsTest(unittest.TestCase):
         for gone in ("smile", "wind"):
             self.assertNotIn(gone, t)
         self.assertIn("expressionless", t)
-        self.assertEqual(t.count("(white background:1.2)"), 1)
+        self.assertEqual([x for x in t if "white background" in x], ["(white background:1.3)"])
+
+
+class ConfigTest(unittest.TestCase):
+    def test_save_writes_only_overrides(self):
+        from chardesign import config
+        tmp = Path(tempfile.mkdtemp()) / "c.json"
+        os.environ["CHARDESIGN_CONFIG"] = str(tmp)
+        try:
+            cfg = config.load()
+            cfg["sub"]["url"] = "http://10.0.0.5:8188"
+            cfg["venv_python"] = "x"
+            config.save(cfg)
+            saved = json.loads(tmp.read_text(encoding="utf-8"))
+            self.assertEqual(saved, {"sub": {"url": "http://10.0.0.5:8188"}, "venv_python": "x"})
+            self.assertEqual(config.load()["sub"]["cn_end"], config.DEFAULT_CONFIG["sub"]["cn_end"])
+        finally:
+            os.environ.pop("CHARDESIGN_CONFIG", None)
 
 
 class GraphsTest(unittest.TestCase):
@@ -93,6 +110,11 @@ class GraphsTest(unittest.TestCase):
         self.links_ok(g)
         self.assertNotIn("7", g)
         self.assertEqual(g["8"]["inputs"]["model"], ["3", 0])
+
+    def test_view_prompt_distance(self):
+        self.assertIn("wide shot", graphs.view_prompt("back", "wide shot"))
+        self.assertIn("close-up", graphs.view_prompt("face_front", "wide shot"))
+        self.assertTrue(graphs.view_prompt("right").endswith("medium shot, plain white background"))
 
     def test_view_prompt_format(self):
         for v, p in graphs.VIEW_PROMPTS.items():
@@ -146,6 +168,17 @@ class ImagingTest(unittest.TestCase):
         self.assertLessEqual(bbox[1], 42)
         mask = imaging.figure_mask(img)
         self.assertEqual(mask.getpixel((200, 200)), 255)
+
+    def test_pad_for_edit(self):
+        tall = figure(w=400, h=600, top=5, bottom=595)
+        self.assertIn("頭上か足元の余白が少ない", imaging.check(tall)["issues"])
+        padded = imaging.pad_for_edit(tall)
+        bbox = imaging.figure_bbox(padded)
+        self.assertLessEqual((bbox[3] - bbox[1]) / padded.size[1], 0.86)
+        self.assertAlmostEqual(padded.size[0] / padded.size[1], 400 / 600, places=2)
+        roomy = figure()
+
+        self.assertEqual(imaging.pad_for_edit(roomy).size, roomy.size)
 
     def test_palette_ignores_white(self):
         cols = imaging.palette(figure(color=(200, 30, 30)), n=3)

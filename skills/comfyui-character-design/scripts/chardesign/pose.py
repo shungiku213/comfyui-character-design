@@ -26,7 +26,13 @@ COLORS = [(255, 0, 0), (255, 85, 0), (255, 170, 0), (255, 255, 0), (170, 255, 0)
           (170, 0, 255), (255, 0, 255), (255, 0, 170), (255, 0, 85)]
 
 
-def keypoints(width, height, top=0.06, bottom=0.95, pose=A_POSE):
+# 頭頂と足裏の位置（画像の高さに対する割合）。帽子・髪飾り・靴の厚みのぶん余白を残す
+# （top=0.06, bottom=0.95 では魔女の帽子が上端、ブーツが下端にかかった。bottom=0.92 でも厚底のブーツがかかった）
+DEFAULT_TOP = 0.12
+DEFAULT_BOTTOM = 0.88
+
+
+def keypoints(width, height, top=DEFAULT_TOP, bottom=DEFAULT_BOTTOM, pose=A_POSE):
     """画像上の座標（ORDER順）。頭頂を top、足裏を bottom（画像の高さに対する割合）に置く。"""
     fig_h = (bottom - top) * height
     cx = width / 2

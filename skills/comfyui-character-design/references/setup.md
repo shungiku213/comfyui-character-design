@@ -4,6 +4,7 @@
 1. `python "<skill_dir>/scripts/run.py" setup` を1回実行する。
    - `~/.config/comfyui-character-design/venv/` に仮想環境を作り、Pillow を入れる。
    - `~/.config/comfyui-character-design/config.json` を作る（既にあれば値を保ったまま `venv_python` を書き足す）。
+   - 設定ファイルには既定値と違う値だけが入る。既定値はプラグインの更新で変わることがある。
 2. `config.json` の主な項目:
    - `out_root`: 保存先（既定 `~/Pictures/character_images`）
    - `sub.url`: サブPCの ComfyUI（例 `http://192.168.2.105:8188`）

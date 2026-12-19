@@ -188,8 +188,10 @@ def cmd_spec(a, cfg):
 # --- 正面像 ---
 def front_prompt(spec, extra=""):
     body = tags.strip_frame(", ".join([spec["base"], extra]), extra_drop=FRONT_DROP + RATING_DROP)
+    # 正面像は ControlNet の黒い骨格画像に引っぱられて背景に色がつきやすいので、白背景を強める
     return tags.compose(tags.split(spec["lead"]), ["safe"], tags.split(spec["palette"]), body,
-                        tags.split(FRONT_TAGS), tags.BACKGROUND_TAGS, tags.QUALITY_TAGS)
+                        tags.split(FRONT_TAGS), ["(white background:1.3)", "(simple background:1.2)"],
+                        tags.QUALITY_TAGS)
 
 
 def cmd_front(a, cfg):
@@ -203,9 +205,10 @@ def cmd_front(a, cfg):
     control = None
     if not a.no_control:
         cn = server.resolve("ControlNetLoader", "control_net_name", cfg["sub"]["controlnet"])
-        pose_path = ch.step_dir("front") / f"pose_apose_{a.width}x{a.height}.png"
+        top = pose.DEFAULT_TOP + (a.headroom or 0)
+        pose_path = ch.step_dir("front") / f"pose_apose_{a.width}x{a.height}_top{round(top * 100)}.png"
         if not pose_path.exists():
-            pose.draw(a.width, a.height).save(pose_path)
+            pose.draw(a.width, a.height, top=top).save(pose_path)
         control = {"controlnet": cn, "image": server.upload(pose_path),
                    "strength": a.cn_strength if a.cn_strength is not None else cfg["sub"]["cn_strength"],
                    "end": a.cn_end if a.cn_end is not None else cfg["sub"]["cn_end"]}
@@ -215,7 +218,8 @@ def cmd_front(a, cfg):
         imgs, sec = server.run(g)
         save_candidate(ch, "front", f"front_{s}", imgs[0], {
             "prompt": prompt, "negative": negative, "seed": s, "width": a.width, "height": a.height,
-            "ckpt": ckpt, "control": {k: v for k, v in (control or {}).items() if k != "image"} or None,
+            "ckpt": ckpt, "control": dict({k: v for k, v in control.items() if k != "image"},
+                                          pose=pose_path.name) if control else None,
             "spec_time": spec["time"], "seconds": sec})
     print(f"[next] 画像を確認し、正面像を pick {a.id} front <ファイル> で確定する")
 
@@ -224,6 +228,16 @@ def cmd_front(a, cfg):
 def qwen_models(cfg):
     m = cfg["main"]
     return {k: m[k] for k in ("unet", "clip", "vae", "lora_lightning", "lora_angle", "angle_strength", "shift")}
+
+
+def padded_source(ch, step, rel):
+    """Qwen に渡す元画像（頭上・足元に余白を足したもの）を工程のフォルダに作ってパスを返す。"""
+    from PIL import Image
+    from . import imaging
+    out = ch.step_dir(step) / f"_source_{Path(rel).stem}.png"
+    if not out.exists():
+        imaging.pad_for_edit(Image.open(ch.abs(rel))).save(out)
+    return out
 
 
 def cmd_turnaround(a, cfg):
@@ -235,15 +249,15 @@ def cmd_turnaround(a, cfg):
         src = ch.require("front", "先に正面像を確定してください（pick <id> front <ファイル>）")
         step = "turnaround"
     server = main_server(cfg)
-    image = server.upload(ch.abs(src["file"]))
+    image = server.upload(padded_source(ch, step, src["file"]))
     models = qwen_models(cfg)
-    jobs = []  # (view, seed, mode)
+    jobs = []  # (view, seed, mode, distance)
     if a.finalize:
         for f in a.finalize:
             r = ch.find_record(step, f)
             if r["source"] != src["file"]:
                 raise StepError(f"{r['file']} は今の正面像（{src['file']}）から作ったものではありません")
-            jobs.append((r["view"], r["seed"], "final"))
+            jobs.append((r["view"], r["seed"], "final", r.get("distance", "medium shot")))
     else:
         default = ch.required_views() + list(graphs.FACE_VIEWS) if a.target == "clothed" else ["right", "back"]
         views = [v.strip() for v in a.views.split(",")] if a.views else default
@@ -253,13 +267,14 @@ def cmd_turnaround(a, cfg):
         # 同じシードで全部の向きを作る（候補ごとに比べやすい）
         for s in seeds(a.seed, a.seeds):
             for v in views:
-                jobs.append((v, s, a.mode))
-    for view, s, mode in jobs:
-        prompt = graphs.VIEW_PROMPTS[view]
+                jobs.append((v, s, a.mode, a.distance + " shot"))
+    for view, s, mode, distance in jobs:
+        prompt = graphs.view_prompt(view, distance)
         g = graphs.qwen_edit(models=models, image=image, prompt=prompt, seed=s, mode=mode)
         imgs, sec = server.run(g)
         save_candidate(ch, step, f"{view}_{s}" + ("_fast" if mode == "fast" else ""), imgs[0], {
-            "view": view, "seed": s, "mode": mode, "prompt": prompt, "source": src["file"], "seconds": sec},
+            "view": view, "seed": s, "mode": mode, "distance": distance, "prompt": prompt, "source": src["file"],
+            "seconds": sec},
             full_body=view not in graphs.FACE_VIEWS)
     print(f"[next] 確認して、良いものを --finalize で通常設定に仕上げ、pick {a.id} {step} <ファイル> で選ぶ")
 
@@ -269,7 +284,7 @@ def cmd_basebody(a, cfg):
     ch = Character.load(config.out_root(cfg), a.id)
     front = ch.require("front", "先に正面像を確定してください")
     server = main_server(cfg)
-    image = server.upload(ch.abs(front["file"]))
+    image = server.upload(padded_source(ch, "basebody-front", front["file"]))
     models = qwen_models(cfg)
     jobs = []
     if a.finalize:
@@ -435,6 +450,7 @@ def build_parser():
     p.add_argument("--cn-strength", type=float)
     p.add_argument("--cn-end", type=float)
     p.add_argument("--no-control", action="store_true", help="ControlNet を使わない")
+    p.add_argument("--headroom", type=float, help="頭上の余白を増やす（画像の高さに対する割合。大きな帽子なら 0.05〜0.08）")
     p.set_defaults(fn=cmd_front)
 
     p = sp.add_parser("turnaround", help="横・背面・顔（メインPC、Qwen）")
@@ -444,7 +460,9 @@ def build_parser():
     p.add_argument("--seeds", type=int, default=3, help="候補のシードの数（各シードで全部の向きを作る）")
     p.add_argument("--seed", type=int, default=-1)
     p.add_argument("--mode", choices=["fast", "final"], default="fast")
-    p.add_argument("--finalize", nargs="+", help="高速で作った候補を、同じ向き・シードで通常設定に仕上げる")
+    p.add_argument("--distance", choices=["medium", "wide"], default="medium",
+                   help="全身の距離。大きな帽子や長い裾で頭・足が切れるときは wide")
+    p.add_argument("--finalize", nargs="+", help="高速で作った候補を、同じ向き・シード・距離で通常設定に仕上げる")
     p.set_defaults(fn=cmd_turnaround)
 
     p = sp.add_parser("basebody", help="素体の正面（メインPC、追加の工程）")

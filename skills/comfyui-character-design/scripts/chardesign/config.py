@@ -18,8 +18,9 @@ DEFAULT_CONFIG = {
         "url": "http://192.168.2.105:8188",
         "ckpt": "animagine",
         "controlnet": "openpose",
-        "cn_strength": 0.85,
-        "cn_end": 0.9,
+        # 姿勢は生成の前半で決まる。強く・長くかけると背景まで引っぱられて色がつきやすい
+        "cn_strength": 0.7,
+        "cn_end": 0.6,
     },
     "main": {
         # メインPC: Qwen-Image-Edit-2511（横・背面・顔・素体）
@@ -60,7 +61,23 @@ def load():
     return _merge(DEFAULT_CONFIG, user)
 
 
+def overrides(cfg, base=None):
+    """既定値と違う値だけを取り出す（設定ファイルには利用者が変えた値だけを書き、既定値の更新が効くようにする）。"""
+    base = DEFAULT_CONFIG if base is None else base
+    out = {}
+    for k, v in cfg.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            d = overrides(v, base[k])
+            if d:
+                out[k] = d
+        elif base.get(k, object()) != v:
+            out[k] = v
+    return out
+
+
 def save(cfg):
+    """既定値と違う値だけを書く。"""
+    cfg = overrides(cfg)
     p = config_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")

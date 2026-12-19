@@ -47,6 +47,8 @@ def check(img, edge=3):
         issues.append("足が下端で切れている")
     if x0 <= edge or x1 >= w - edge:
         issues.append("左右の端にかかっている")
+    if (y0 > edge and y0 < h * 0.04) or (y1 < h - edge and y1 > h * 0.96):
+        issues.append("頭上か足元の余白が少ない")
     # 外周の帯が白いか（背景が入っていないか）
     band = max(4, h // 100)
     border = [mask.crop(b) for b in ((0, 0, w, band), (0, h - band, w, h), (0, 0, band, h), (w - band, 0, w, h))]
@@ -141,6 +143,24 @@ def swatch(colors, tags_text="", size=120):
     if tags_text:
         d.text((6, size + 48), tags_text[:180], fill=(0, 0, 0))
     return out
+
+
+def pad_for_edit(img, fill_ratio=0.85):
+    """Qwen に渡す前に白い余白を足す。Qwen は入力の構図を保つので、
+    入力に余白がないと横・背面で頭や足が切れる。キャラの高さが画像の fill_ratio 以下になるようにする。"""
+    img = img.convert("RGB")
+    w, h = img.size
+    bbox = figure_bbox(img)
+    if not bbox:
+        return img
+    fig_h = bbox[3] - bbox[1]
+    if fig_h <= h * fill_ratio:
+        return img
+    new_h = round(fig_h / fill_ratio)
+    new_w = round(w * new_h / h)  # 縦横比は元のまま
+    canvas = Image.new("RGB", (new_w, new_h), (255, 255, 255))
+    canvas.paste(img, ((new_w - w) // 2, (new_h - h) // 2))
+    return canvas
 
 
 def overlay(a, b):
