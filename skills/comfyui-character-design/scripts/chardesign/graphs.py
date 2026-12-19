@@ -1,0 +1,123 @@
+"""ComfyUI に送るワークフロー（API形式）を組み立てる。
+
+出力は PreviewImage（ComfyUI の temp。再起動で消える）にして、サブPC・メインPCに生成物を残さない。
+"""
+
+DEFAULT_NEGATIVE = (
+    "lowres, bad anatomy, bad hands, text, error, missing finger, extra digits, fewer digits, "
+    "cropped, worst quality, low quality, low score, bad score, average score, signature, watermark, "
+    "username, blurry, "
+    # 白背景を守る
+    "scenery, outdoors, landscape, tree, rock, sky, cloud, building, "
+    "aura, magic circle, energy, swirl, special effects, light particles"
+)
+
+# 正面像で避けたいもの（なびく髪・服、向き、影）
+FRONT_NEGATIVE_EXTRA = (
+    "from side, from behind, looking away, looking to the side, dynamic pose, action pose, "
+    "wind, floating hair, floating clothes, shadow, drop shadow, multiple views, "
+    "weapon, holding weapon, holding"
+)
+
+
+def animagine(*, ckpt, prompt, negative, width, height, seed, steps=28, cfg=5.0,
+              sampler="euler_ancestral", scheduler="normal", control=None):
+    """Animagine XL 4.0 の txt2img。control を渡すと ControlNet（OpenPose）を使う。
+    control = {"controlnet": 名前, "image": アップロード済みの名前, "strength": float, "end": float}"""
+    g = {
+        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt}},
+        "2": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["1", 1]}},
+        "3": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["1", 1]}},
+        "4": {"class_type": "EmptyLatentImage", "inputs": {"width": int(width), "height": int(height), "batch_size": 1}},
+    }
+    pos, neg = ["2", 0], ["3", 0]
+    if control:
+        g["10"] = {"class_type": "ControlNetLoader", "inputs": {"control_net_name": control["controlnet"]}}
+        g["11"] = {"class_type": "LoadImage", "inputs": {"image": control["image"]}}
+        g["12"] = {"class_type": "ControlNetApplyAdvanced", "inputs": {
+            "positive": pos, "negative": neg, "control_net": ["10", 0], "image": ["11", 0],
+            "strength": float(control["strength"]), "start_percent": 0.0,
+            "end_percent": float(control["end"]), "vae": ["1", 2]}}
+        pos, neg = ["12", 0], ["12", 1]
+    g["5"] = {"class_type": "KSampler", "inputs": {
+        "model": ["1", 0], "positive": pos, "negative": neg, "latent_image": ["4", 0],
+        "seed": int(seed), "steps": int(steps), "cfg": float(cfg),
+        "sampler_name": sampler, "scheduler": scheduler, "denoise": 1.0}}
+    g["8"] = {"class_type": "VAEDecode", "inputs": {"samples": ["5", 0], "vae": ["1", 2]}}
+    g["9"] = {"class_type": "PreviewImage", "inputs": {"images": ["8", 0]}}
+    return g
+
+
+# ネガティブは CFG が1の高速設定では効かず、通常設定（CFG 4）でだけ効く
+QWEN_NEGATIVE = "scenery, background, landscape, outdoors"
+
+# 高速（Lightning LoRA・4ステップ）と通常（LoRAなし・40ステップ）
+QWEN_MODES = {
+    "fast": {"lightning": True, "steps": 4, "cfg": 1.0},
+    "final": {"lightning": False, "steps": 40, "cfg": 4.0},
+}
+
+
+def qwen_edit(*, models, image, prompt, seed, mode="fast", angle=True, negative=QWEN_NEGATIVE):
+    """Qwen-Image-Edit-2511 の編集。image はアップロード済みの名前。
+    models: unet, clip, vae, lora_lightning, lora_angle, angle_strength, shift
+    angle=False のとき（素体など向きを変えない編集）はアングルLoRAを外す。"""
+    m = QWEN_MODES[mode]
+    g = {
+        "1": {"class_type": "LoadImage", "inputs": {"image": image}},
+        "2": {"class_type": "FluxKontextImageScale", "inputs": {"image": ["1", 0]}},
+        "3": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": models["unet"]}},
+        "4": {"class_type": "CLIPLoader", "inputs": {"clip_name": models["clip"], "type": "qwen_image", "device": "default"}},
+        "5": {"class_type": "VAELoader", "inputs": {"vae_name": models["vae"]}},
+        "6": {"class_type": "VAEEncode", "inputs": {"pixels": ["2", 0], "vae": ["5", 0]}},
+    }
+    model = ["3", 0]
+    if angle:
+        g["7"] = {"class_type": "LoraLoaderModelOnly", "inputs": {
+            "model": model, "lora_name": models["lora_angle"], "strength_model": float(models["angle_strength"])}}
+        model = ["7", 0]
+    g["8"] = {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": model, "shift": float(models["shift"])}}
+    g["9"] = {"class_type": "CFGNorm", "inputs": {"model": ["8", 0], "strength": 1.0}}
+    model = ["9", 0]
+    if m["lightning"]:
+        g["10"] = {"class_type": "LoraLoaderModelOnly", "inputs": {
+            "model": model, "lora_name": models["lora_lightning"], "strength_model": 1.0}}
+        model = ["10", 0]
+    for nid, text in (("11", prompt), ("13", negative)):
+        g[nid] = {"class_type": "TextEncodeQwenImageEditPlus", "inputs": {
+            "clip": ["4", 0], "prompt": text, "vae": ["5", 0], "image1": ["2", 0]}}
+        g[str(int(nid) + 1)] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {
+            "conditioning": [nid, 0], "reference_latents_method": "index_timestep_zero"}}
+    g["15"] = {"class_type": "KSampler", "inputs": {
+        "model": model, "positive": ["12", 0], "negative": ["14", 0], "latent_image": ["6", 0],
+        "seed": int(seed), "steps": m["steps"], "cfg": m["cfg"],
+        "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}}
+    g["16"] = {"class_type": "VAEDecode", "inputs": {"samples": ["15", 0], "vae": ["5", 0]}}
+    g["17"] = {"class_type": "PreviewImage", "inputs": {"images": ["16", 0]}}
+    return g
+
+
+# アングルLoRAの指示文。<sks> と「向き・高さ・距離」の順番は変えない（LoRAの決まり）。
+# 何も足さないと背景（街並みなど）が描かれるので、末尾に白背景の指示を足す。
+# 距離は wide shot だと向きごとに大きさがばらつき、medium shot でも全身が入った（2026-12 の試行）。
+WHITE_BG = ", plain white background"
+VIEW_PROMPTS = {
+    "right": "<sks> right side view eye-level shot medium shot" + WHITE_BG,
+    "back": "<sks> back view eye-level shot medium shot" + WHITE_BG,
+    "left": "<sks> left side view eye-level shot medium shot" + WHITE_BG,
+    "face_front": "<sks> front view eye-level shot close-up" + WHITE_BG,
+    "face_right": "<sks> right side view eye-level shot close-up" + WHITE_BG,
+}
+FACE_VIEWS = ("face_front", "face_right")
+
+BASEBODY_PROMPTS = {
+    "mannequin": ("Remove the clothes and turn the character into a smooth, featureless mannequin-like base body "
+                  "for 3D modeling. Keep the same head, face, hairstyle, body proportions and A-pose. "
+                  "Smooth doll-like surfaces with no nipples and no genitals. Plain white background, full body."),
+    "mannequin_shorthair": ("Remove the clothes and turn the character into a smooth, featureless mannequin-like base "
+                            "body for 3D modeling. Keep the same face, with short cropped hair, body proportions and "
+                            "A-pose. Smooth doll-like surfaces with no nipples and no genitals. Plain white background, "
+                            "full body."),
+    "swimsuit": ("Replace the outfit with a plain light-gray, tight-fitting one-piece swimsuit. Keep the same face, "
+                 "hairstyle, body proportions and A-pose. Plain white background, full body."),
+}
