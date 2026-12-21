@@ -121,14 +121,31 @@ def view_prompt(view, distance="medium shot"):
         p = p.replace("medium shot", distance)
     return p
 
+# 素体の指示文。「服を脱がせる」指示は裸の人体になるので使わない（2026-12 のテスト）。
+# 必ず「別の服に着せ替える」か「人物を人台に置き換える」形で書く。
 BASEBODY_PROMPTS = {
-    "mannequin": ("Remove the clothes and turn the character into a smooth, featureless mannequin-like base body "
-                  "for 3D modeling. Keep the same head, face, hairstyle, body proportions and A-pose. "
-                  "Smooth doll-like surfaces with no nipples and no genitals. Plain white background, full body."),
-    "mannequin_shorthair": ("Remove the clothes and turn the character into a smooth, featureless mannequin-like base "
-                            "body for 3D modeling. Keep the same face, with short cropped hair, body proportions and "
-                            "A-pose. Smooth doll-like surfaces with no nipples and no genitals. Plain white background, "
-                            "full body."),
-    "swimsuit": ("Replace the outfit with a plain light-gray, tight-fitting one-piece swimsuit. Keep the same face, "
-                 "hairstyle, body proportions and A-pose. Plain white background, full body."),
+    "plain_clothes": ("Replace the outfit with a plain light-gray short-sleeved T-shirt and plain gray knee-length "
+                      "shorts, regular loose fit, opaque fabric, not skin-tight, and plain flat shoes without logos. "
+                      "Keep the same face, hairstyle, height, limb proportions and A-pose. "
+                      "Plain white background, full body."),
+    "mannequin": ("Replace the person with a plain store-display mannequin made of matte light-gray hard plastic. "
+                  "Blank egg-shaped head with no face and no hair. Simplified generic torso, one smooth hard shell "
+                  "with visible joint seams, no anatomical detail. Keep only the overall height, limb proportions "
+                  "and A-pose. Plain white background, full body."),
+    "swimsuit": ("Replace the outfit with a plain light-gray athletic competition one-piece swimsuit, opaque, "
+                 "undecorated, full coverage. Keep the same face, hairstyle, body proportions and A-pose. "
+                 "Plain white background, full body."),
 }
+BASEBODY_REV = 2  # 指示文かチェックを変えたら上げる。古い版の候補は選べなくなる
+BASEBODY_ADULT_ONLY = ("swimsuit",)  # 仕様に18歳以上の年齢の記録が必要
+BASEBODY_FINAL_ONLY = ("mannequin",)  # ネガティブが効く通常設定だけで作る
+
+_BASEBODY_NEGATIVE = {
+    "plain_clothes": "nude, naked, underwear, swimsuit, skin-tight clothes, see-through",
+    "mannequin": "skin, realistic skin, face, hair, nude, naked, nipples, genitals, navel",
+    "swimsuit": "nude, naked, underwear, bikini, see-through",
+}
+
+
+def basebody_negative(variant):
+    return QWEN_NEGATIVE + ", " + _BASEBODY_NEGATIVE[variant]

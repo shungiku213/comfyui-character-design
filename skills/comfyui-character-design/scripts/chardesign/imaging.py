@@ -60,6 +60,23 @@ def check(img, edge=3):
     return {"bbox": list(bbox), "height_ratio": round((y1 - y0) / h, 3), "fill": round(area, 3), "issues": issues}
 
 
+def check_material(img, chroma=20, limit=0.05):
+    """灰色の人台になっているかを、色のついた画素の割合で調べる（肌・髪が残っていれば色がつく）。
+    灰色の裸体は見分けられないので、合格でも必ず目で確認する。"""
+    rgb = img.convert("RGB")
+    mask = figure_mask(rgb)
+    total = mask.histogram()[255]
+    if not total:
+        return {"colored": None, "issues": ["人台が見つからない（真っ白）"]}
+    r, g, b = rgb.split()
+    hi = ImageChops.lighter(ImageChops.lighter(r, g), b)
+    lo = ImageChops.darker(ImageChops.darker(r, g), b)
+    colored = ImageChops.subtract(hi, lo).point(lambda v: 255 if v > chroma else 0)
+    ratio = ImageChops.multiply(colored, mask).histogram()[255] / total
+    issues = [f"灰色の人台になっていない（色のついた部分が{round(ratio * 100)}%）"] if ratio > limit else []
+    return {"colored": round(ratio, 3), "issues": issues}
+
+
 def align(images, margin=0.06):
     """複数の立ち絵を、同じキャンバス・同じ身長・同じ足元位置にそろえる。
     基準は1枚目（正面像）の身長。返り値は同じ大きさの画像のリスト。"""
