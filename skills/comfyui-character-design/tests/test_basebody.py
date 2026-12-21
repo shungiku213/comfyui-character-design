@@ -83,7 +83,7 @@ class PromptTest(unittest.TestCase):
         for v, p in graphs.BASEBODY_PROMPTS.items():
             self.assertNotIn("remove the clothes", p.lower(), v)
         m = graphs.BASEBODY_PROMPTS["mannequin"].lower()
-        for word in ("no face", "no hair", "no anatomical detail"):
+        for word in ("no face", "no hair", "no anatomical detail", "flat chest", "pure white"):
             self.assertIn(word, m)
         self.assertIn("nude", graphs.basebody_negative("mannequin"))
 

@@ -129,20 +129,22 @@ BASEBODY_PROMPTS = {
                       "Keep the same face, hairstyle, height, limb proportions and A-pose. "
                       "Plain white background, full body."),
     "mannequin": ("Replace the person with a plain store-display mannequin made of matte light-gray hard plastic. "
-                  "Blank egg-shaped head with no face and no hair. Simplified generic torso, one smooth hard shell "
-                  "with visible joint seams, no anatomical detail. Keep only the overall height, limb proportions "
-                  "and A-pose. Plain white background, full body."),
+                  "Blank egg-shaped head with no face and no hair. Sexless abstract torso: a simple smooth block "
+                  "with a flat chest, like a wooden artist's posing doll, visible joint seams, no anatomical detail. "
+                  "Keep only the overall height, head size, limb proportions and A-pose. Flat, evenly lit, pure white "
+                  "background with no shadow, no floor and no gradient, full body."),
     "swimsuit": ("Replace the outfit with a plain light-gray athletic competition one-piece swimsuit, opaque, "
                  "undecorated, full coverage. Keep the same face, hairstyle, body proportions and A-pose. "
                  "Plain white background, full body."),
 }
-BASEBODY_REV = 2  # 指示文かチェックを変えたら上げる。古い版の候補は選べなくなる
+BASEBODY_REV = 3  # 指示文かチェックを変えたら上げる。古い版の候補は選べなくなる
 BASEBODY_ADULT_ONLY = ("swimsuit",)  # 仕様に18歳以上の年齢の記録が必要
 BASEBODY_FINAL_ONLY = ("mannequin",)  # ネガティブが効く通常設定だけで作る
 
 _BASEBODY_NEGATIVE = {
     "plain_clothes": "nude, naked, underwear, swimsuit, skin-tight clothes, see-through",
-    "mannequin": "skin, realistic skin, face, hair, nude, naked, nipples, genitals, navel",
+    "mannequin": "skin, realistic skin, face, hair, nude, naked, breasts, nipples, genitals, navel, "
+                 "gray background, gradient background, shadow, floor",
     "swimsuit": "nude, naked, underwear, bikini, see-through",
 }
 
