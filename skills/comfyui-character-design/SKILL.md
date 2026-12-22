@@ -62,6 +62,7 @@ jobs.json:
            "prompt": "1girl, solo, silver hair, high ponytail, blue eyes, light armor, cape, brown boots, smile, full body, standing, looking at viewer"}]}
 ```
 - `name` は半角英数字と `_` だけ。各ジョブで `width`, `height`, `count`, `seed`, `negative`, `steps`, `cfg` を指定できる（ジョブの値 > defaults > コマンドライン）。
+- `negative` は既定のネガティブに**足される**。丸ごと置き換えたいときだけ `negative_replace` を使う（白背景・品質・ロゴ対策も消える）。
 - `safe`・白背景・品質タグはスクリプトが足す（書いてあれば重複しない）。
 - 大きな帽子・角・長いブーツなど上下に長いものは `"width": 768, "height": 1344`。
 
@@ -69,7 +70,7 @@ jobs.json:
 正面像に写らない部分や、向きによって変わる部分を、先に決めておく工程。
 
 1. 原案を Read で見て、次をまとめてユーザーに見せる。
-   - **配色タグ**: 髪・目・上着・中の服・下の服・ベルトや帯・靴・目立つ小物を、すべて色つきのタグにする（例: `silver hair, blue eyes, silver armor, beige tunic, brown belt, brown boots`）。色のないタグ（`haori` だけ等）は残さない。主な色が3〜4色に収まっているかも伝える。
+   - **配色タグ**: 髪・目・上着・中の服・下の服・ベルトや帯・靴・目立つ小物を、すべて色つきのタグにする（例: `silver hair, blue eyes, silver armor, beige tunic, brown belt, brown boots`）。色のないタグ（`haori` だけ等）は残さない。ただし**髪の小物（ゴム・リボンなど）は例外**で、色が髪ににじみやすいので、色を外す（後で VRoid で塗る）か髪と同じ色にする。スクリプトも警告する。主な色が3〜4色に収まっているかも伝える。
    - **ベースタグ**: 色以外のキャラ固有のタグ（髪型・服の形・小物）。表情・ポーズ・向き・背景のタグは入れない（スクリプトも除く）。
    - **背面**: 後ろ髪や服の背中側の形（例: ポニーテールが背中の中ほどまで、背中に交差したベルト）。原案で見えない部分は提案して決めてもらう。
    - **左右非対称の要素**: 片側だけの髪飾り・ポケットなどが**キャラ自身の**どちらの側か。なければ「なし」。
@@ -115,8 +116,8 @@ jobs.json:
 `export <id>` で `04_export/` に次を作る。作ったら `sheet.png`・`sheet_guides.png`・`palette.png` を Read で確認し、結果をユーザーに伝える。
 - `front.png`, `right.png`, `back.png`（, `left.png`）: 同じキャンバス・同じ身長・同じ足元位置にそろえた画像（Blenderの下絵に使える）
 - `sheet.png`: 横に並べた三面図。`sheet_guides.png`: 頭頂から足裏を8等分した線入り（向きごとの高さのずれを見る）
-- `face_front.png`, `face_right.png`: 顔のアップ
-- `palette.png`: 正面像から取った色見本と配色タグ
+- `face_front.png`, `face_right.png`: 顔のアップ（任意。選んでいなければ作らず、そう知らせる）
+- `palette.png`: 正面像から取った色見本と配色タグ。影の色が混ざり、細い紐などの小さな部分は出ないことがあるので**目安**。色は配色タグを基準にする
 - `export.json`: 使った画像・シード・設定
 
 身長は正面像に合わせてそろえるので、横や背面で頭身が変わっている（脚が短いなど）と線がずれる。その場合はその向きを作り直す。

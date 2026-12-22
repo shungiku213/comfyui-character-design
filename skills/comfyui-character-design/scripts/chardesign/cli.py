@@ -47,6 +47,11 @@ def seeds(seed, n):
     return [(base + i) % 2**32 for i in range(n)]
 
 
+def job_negative(p):
+    """ジョブの negative は既定値に足す。既定値ごと置き換えたいときだけ negative_replace を使う。"""
+    return tags.compose(p.get("negative_replace") or graphs.DEFAULT_NEGATIVE, p.get("negative") or "")
+
+
 def save_candidate(ch, step, name, data, rec, full_body=True, mannequin=False, ref=None):
     """画像を保存して自動チェックし、manifest に記録する。
     顔のアップ（full_body=False）は端で切れるのが正しいので、アップになっているかだけを調べる。
@@ -73,7 +78,9 @@ def save_candidate(ch, step, name, data, rec, full_body=True, mannequin=False, r
         cmp = imaging.compare_pose(Image.open(d / ref), img, side=rec.get("view") in graphs.FACING)
         chk = dict(chk, compare=dict(cmp, ref=ref), issues=chk["issues"] + cmp["issues"])
     rec = ch.add_record(step, dict(rec, file=path.name, check=chk))
-    warn = f"  ⚠ {' / '.join(chk['issues'])}" if chk["issues"] else ""
+    # 案出しは構図を問わないので、余白の少なさは1枚ずつ出さない（最後にまとめて出す）
+    shown = [i for i in chk["issues"] if step != "explore" or i != imaging.MARGIN_ISSUE]
+    warn = f"  ⚠ {' / '.join(shown)}" if shown else ""
     print(f"[ok] {path}  seed={rec.get('seed')}  {rec.get('seconds')}s{warn}", flush=True)
     return path
 
@@ -145,7 +152,8 @@ def cmd_list(a, cfg):
 # --- 案出し ---
 def cmd_explore(a, cfg):
     ch = Character.load(config.out_root(cfg), a.id)
-    base = {"width": a.width, "height": a.height, "count": a.count, "seed": a.seed, "negative": a.negative}
+    base = {"width": a.width, "height": a.height, "count": a.count, "seed": a.seed, "negative": a.negative,
+            "negative_replace": a.negative_replace}
     if a.jobs:
         spec = json.loads(Path(a.jobs).read_text(encoding="utf-8"))
         base.update({k: v for k, v in spec.get("defaults", {}).items() if v is not None})
@@ -156,6 +164,7 @@ def cmd_explore(a, cfg):
         raise StepError("--jobs か --prompt が必要です")
     server = sub_server(cfg)
     ckpt = server.resolve("CheckpointLoaderSimple", "ckpt_name", cfg["sub"]["ckpt"])
+    saved = []
     for i, job in enumerate(jobs):
         p = dict(base)
         p.update({k: v for k, v in job.items() if v is not None})
@@ -163,14 +172,19 @@ def cmd_explore(a, cfg):
             raise StepError(f"ジョブ{i + 1}に prompt がありません")
         name = p.get("name") or f"p{i + 1:02d}"
         prompt = framed(p["prompt"])
-        negative = p.get("negative") or graphs.DEFAULT_NEGATIVE
+        negative = job_negative(p)
         for s in seeds(p.get("seed"), int(p.get("count") or 2)):
             g = graphs.animagine(ckpt=ckpt, prompt=prompt, negative=negative, width=p["width"],
                                  height=p["height"], seed=s, steps=p.get("steps", 28), cfg=p.get("cfg", 5.0))
             imgs, sec = server.run(g)
-            save_candidate(ch, "explore", f"{name}_{s}", imgs[0], {
+            saved.append(save_candidate(ch, "explore", f"{name}_{s}", imgs[0], {
                 "name": name, "note": p.get("note"), "prompt": prompt, "negative": negative, "seed": s,
-                "width": p["width"], "height": p["height"], "ckpt": ckpt, "seconds": sec})
+                "width": p["width"], "height": p["height"], "ckpt": ckpt, "seconds": sec}).name)
+    from . import imaging
+    tight = [r for r in ch.records("explore")
+             if r["file"] in saved and imaging.MARGIN_ISSUE in r["check"]["issues"]]
+    if tight:
+        print(f"[info] 余白が少ない: {len(tight)}/{len(saved)}枚（案出しでは気にしなくてよい）")
     print(f"[next] 画像を確認し、原案を pick {a.id} explore <ファイル> で選ぶ")
 
 
@@ -212,6 +226,10 @@ def cmd_spec(a, cfg):
                                    "back": v["back"], "asymmetry": asym, "colors": v["colors"], "age": v["age"],
                                    "age_conflict": a.age_conflict or None},
                           invalidates=ch.later_than("spec"))
+    bleeding = tags.bleeding_hair_accessories(", ".join([*pal, v["base"]]))
+    if bleeding:
+        print(f"[warn] 髪の小物の色は髪ににじみやすいです: {', '.join(bleeding)}。"
+              "色を外す（後で VRoid で塗る）か、髪と同じ色にするのが安全です")
     if dropped:
         print(f"[info] 仕様を変えたので、次の工程の確定を取り消しました: {', '.join(dropped)}")
     out(ch.get("spec"))
@@ -493,6 +511,8 @@ def cmd_export(a, cfg):
     for old in ("front", "right", "back", "left", "sheet", "sheet_guides", "palette", "overlay_clothed",
                 *graphs.FACE_VIEWS):
         (d / f"{old}.png").unlink(missing_ok=True)  # 前回の書き出しが残って混ざらないように
+    if not base and ch.missing_faces():
+        print(f"[info] 顔（任意）は選ばれていないので書き出しません: {', '.join(ch.missing_faces())}")
     names = ["front"] + order
     files = [front["file"]] + [ta["views"][v]["file"] for v in order]
     unchecked = [v for v in ta["views"] if v in graphs.FACING and "facing" not in ta["views"][v]]
@@ -561,7 +581,8 @@ def build_parser():
     p.add_argument("--seed", type=int, default=-1)
     p.add_argument("--width", type=int, default=832)
     p.add_argument("--height", type=int, default=1216)
-    p.add_argument("--negative")
+    p.add_argument("--negative", help="既定のネガティブに足すタグ")
+    p.add_argument("--negative-replace", help="既定のネガティブを丸ごと置き換える（白背景・品質・ロゴ対策も消える）")
     p.set_defaults(fn=cmd_explore)
 
     p = sp.add_parser("spec", help="仕様（配色・背面・左右）を記録")

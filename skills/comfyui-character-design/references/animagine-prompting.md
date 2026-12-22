@@ -25,9 +25,9 @@ Animagine XL 4.0はDanbooruタグで学習されています。次の順に、�
 
 ## ネガティブ（既定値）
 ```
-lowres, bad anatomy, bad hands, text, error, missing finger, extra digits, fewer digits, cropped, worst quality, low quality, low score, bad score, average score, signature, watermark, username, blurry, scenery, outdoors, landscape, tree, rock, sky, cloud, building, aura, magic circle, energy, swirl, special effects, light particles
+lowres, bad anatomy, bad hands, text, error, missing finger, extra digits, fewer digits, cropped, worst quality, low quality, low score, bad score, average score, signature, watermark, username, blurry, logo, brand logo, brand name, scenery, outdoors, landscape, tree, rock, sky, cloud, building, aura, magic circle, energy, swirl, special effects, light particles
 ```
-後半の `scenery` 以降は白背景を守るための背景・エフェクト系。デザインとして竜の装飾や光る杖などがほしい場合は、ジョブの `negative` で該当タグを外す。
+後半の `scenery` 以降は白背景を守るための背景・エフェクト系。デザインとして竜の装飾や光る杖などがほしい場合は、該当タグを抜いた全文をジョブの `negative_replace` に書く（`negative` は既定値に足すだけで、外すことはできない）。
 
 ## 目的ごとの定型タグ
 
@@ -118,3 +118,7 @@ petite, tall, slim, muscular, smile, serious, expressionless, smug, confident
 ## ロゴ・商標を避ける
 - 靴は `plain white sneakers`、`plain black loafers` のように `plain` をつける。`white sneakers` だけだと、既存ブランドに似たハイカットやマークが出た（2026-12-20）。同じシード4つで比べると、`plain` をつけた4枚はどれも側面が無地だった（2026-12-22）。
 - 既定のネガティブに `logo, brand logo, brand name` が入っている。紋章のあるデザインを消さないよう、`emblem` は入れていない。
+
+## 髪の小物の色
+- 髪ゴムやリボンの色は、髪ににじみやすい。銀髪のキャラで `red hair ties` は6枚中6枚で髪に赤が混ざり、`black hair ties` と `(silver hair:1.2)` でも多くの候補で毛先が黒くなった（2026-12-20）。
+- 色タグを外して `hair ties` だけにし、色は後で VRoid で塗るか、髪と同じ色にする。

@@ -189,6 +189,11 @@ class Character:
     def required_views(self):
         return ["right", "back"] + (["left"] if self.asymmetric() else [])
 
+    def missing_faces(self):
+        """まだ選んでいない顔の向き（顔は任意）。"""
+        views = (self.get("turnaround") or {}).get("views", {})
+        return [v for v in ("face_front", "face_right") if v not in views]
+
     def status(self):
         """各工程の状態と、次にすべきこと。"""
         s = self.steps
@@ -202,6 +207,8 @@ class Character:
             nxt = "横・背面（/char-turnaround）を作って選ぶ"
         elif not s.get("export"):
             nxt = "書き出し（/char-export）"
+            if self.missing_faces():
+                nxt += f"。顔（任意）はまだ選んでいない: {', '.join(self.missing_faces())}"
         else:
             nxt = "完了。必要なら素体（/char-basebody）"
         return {"id": self.id, "dir": str(self.dir), "brief": self.data.get("brief"),
