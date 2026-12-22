@@ -225,7 +225,7 @@ class FlowTest(unittest.TestCase):
         self.server.color = GRAY
         self.run_("turnaround", "c01", "--target", "basebody", "--seeds", "1")
         for f in self.files("basebody-turnaround"):
-            self.run_("pick", "c01", "basebody-turnaround", f)
+            self.run_("pick", "c01", "basebody-turnaround", f, "--facing", "right")
         self.run_("export", "c01", "--target", "basebody")
         self.assertTrue((self.ch().dir / "basebody/export/sheet.png").exists())
 

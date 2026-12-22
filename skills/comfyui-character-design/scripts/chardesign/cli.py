@@ -47,9 +47,10 @@ def seeds(seed, n):
     return [(base + i) % 2**32 for i in range(n)]
 
 
-def save_candidate(ch, step, name, data, rec, full_body=True, mannequin=False):
+def save_candidate(ch, step, name, data, rec, full_body=True, mannequin=False, ref=None):
     """画像を保存して自動チェックし、manifest に記録する。
-    顔のアップ（full_body=False）は端で切れるのが正しいので、自動チェックをしない。
+    顔のアップ（full_body=False）は端で切れるのが正しいので、アップになっているかだけを調べる。
+    ref に高速版のファイル名を渡すと、仕上げで構図や左右が変わっていないかも調べる。
     mannequin=True のとき、灰色の人台になっていない画像は保存せず None を返す。"""
     from PIL import Image
     from . import imaging
@@ -66,7 +67,11 @@ def save_candidate(ch, step, name, data, rec, full_body=True, mannequin=False):
         path = d / f"{name}_{n}.png"
         n += 1
     path.write_bytes(data)
-    chk = imaging.check(Image.open(io.BytesIO(data))) if full_body else {"issues": [], "skipped": "顔のアップ"}
+    img = Image.open(io.BytesIO(data))
+    chk = imaging.check(img) if full_body else imaging.check_face(img)
+    if ref and (d / ref).exists():
+        cmp = imaging.compare_pose(Image.open(d / ref), img, side=rec.get("view") in graphs.FACING)
+        chk = dict(chk, compare=dict(cmp, ref=ref), issues=chk["issues"] + cmp["issues"])
     rec = ch.add_record(step, dict(rec, file=path.name, check=chk))
     warn = f"  ⚠ {' / '.join(chk['issues'])}" if chk["issues"] else ""
     print(f"[ok] {path}  seed={rec.get('seed')}  {rec.get('seconds')}s{warn}", flush=True)
@@ -257,14 +262,23 @@ def qwen_models(cfg):
     return {k: m[k] for k in ("unet", "clip", "vae", "lora_lightning", "lora_angle", "angle_strength", "shift")}
 
 
-def padded_source(ch, step, rel):
-    """Qwen に渡す元画像（頭上・足元に余白を足したもの）を工程のフォルダに作ってパスを返す。"""
-    from PIL import Image
+def padded_source(ch, step, rel, mirror=False):
+    """Qwen に渡す元画像（頭上・足元に余白を足したもの）を工程のフォルダに作ってパスを返す。
+    mirror=True なら左右を反転する。"""
+    from PIL import Image, ImageOps
     from . import imaging
-    out = ch.step_dir(step) / f"_source_{Path(rel).stem}.png"
+    out = ch.step_dir(step) / f"_source_{Path(rel).stem}{'_mirror' if mirror else ''}.png"
     if not out.exists():
-        imaging.pad_for_edit(Image.open(ch.abs(rel))).save(out)
+        im = imaging.pad_for_edit(Image.open(ch.abs(rel)))
+        (ImageOps.mirror(im) if mirror else im).save(out)
     return out
+
+
+def mirror_png(data):
+    from PIL import Image, ImageOps
+    buf = io.BytesIO()
+    ImageOps.mirror(Image.open(io.BytesIO(data)).convert("RGB")).save(buf, "PNG")
+    return buf.getvalue()
 
 
 def cmd_turnaround(a, cfg):
@@ -278,15 +292,15 @@ def cmd_turnaround(a, cfg):
         src = ch.require("front", "先に正面像を確定してください（pick <id> front <ファイル>）")
         step = "turnaround"
     server = main_server(cfg)
-    image = server.upload(padded_source(ch, step, src["file"]))
     models = qwen_models(cfg)
-    jobs = []  # (view, seed, mode, distance)
+    jobs = []  # (view, seed, mode, distance, prompt, 反転するか, 比べる高速版)
     if a.finalize:
         for f in a.finalize:
             r = ch.find_record(step, f)
             if r["source"] != src["file"]:
                 raise StepError(f"{r['file']} は今の正面像（{src['file']}）から作ったものではありません")
-            jobs.append((r["view"], r["seed"], "final", r.get("distance", "medium shot")))
+            jobs.append((r["view"], r["seed"], "final", r.get("distance", "medium shot"),
+                         r["prompt"], r.get("mirrored", False), r["file"]))  # 高速版と同じ条件で仕上げる
     else:
         default = ch.required_views() + list(graphs.FACE_VIEWS) if a.target == "clothed" else ["right", "back"]
         views = [v.strip() for v in a.views.split(",")] if a.views else default
@@ -296,18 +310,21 @@ def cmd_turnaround(a, cfg):
         # 同じシードで全部の向きを作る（候補ごとに比べやすい）
         for s in seeds(a.seed, a.seeds):
             for v in views:
-                jobs.append((v, s, a.mode, a.distance + " shot"))
+                distance = a.distance + " shot"
+                jobs.append((v, s, a.mode, distance, graphs.view_prompt(v, distance), v in graphs.MIRROR_VIEWS, None))
     negative = graphs.basebody_negative(variant) if variant else graphs.QWEN_NEGATIVE
     extra = {"variant": variant, "rev": graphs.BASEBODY_REV} if variant else {}
+    images = {m: server.upload(padded_source(ch, step, src["file"], mirror=m)) for m in sorted({j[5] for j in jobs})}
     saved = 0
-    for view, s, mode, distance in jobs:
-        prompt = graphs.view_prompt(view, distance)
-        g = graphs.qwen_edit(models=models, image=image, prompt=prompt, seed=s, mode=mode, negative=negative)
+    for view, s, mode, distance, prompt, mirrored, ref in jobs:
+        g = graphs.qwen_edit(models=models, image=images[mirrored], prompt=prompt, seed=s, mode=mode,
+                             negative=negative)
         imgs, sec = server.run(g)
-        saved += save_candidate(ch, step, f"{view}_{s}" + ("_fast" if mode == "fast" else ""), imgs[0], {
-            "view": view, "seed": s, "mode": mode, "distance": distance, "prompt": prompt, "source": src["file"],
+        data = mirror_png(imgs[0]) if mirrored else imgs[0]
+        saved += save_candidate(ch, step, f"{view}_{s}" + ("_fast" if mode == "fast" else ""), data, {
+            "view": view, "mirrored": mirrored, "seed": s, "mode": mode, "distance": distance, "prompt": prompt, "source": src["file"],
             "seconds": sec, **extra},
-            full_body=view not in graphs.FACE_VIEWS, mannequin=variant == "mannequin") is not None
+            full_body=view not in graphs.FACE_VIEWS, mannequin=variant == "mannequin", ref=ref) is not None
     if saved < len(jobs):
         print(f"[warn] 保存できたのは {saved}/{len(jobs)} 枚です")
     print(f"[next] 確認して、良いものを --finalize で通常設定に仕上げ、pick {a.id} {step} <ファイル> で選ぶ")
@@ -358,26 +375,58 @@ def cmd_basebody(a, cfg):
             r = ch.find_record("basebody-front", f)
             if r["source"] != front["file"]:
                 raise StepError(f"{r['file']} は今の正面像から作ったものではありません")
-            jobs.append((r["variant"], r["seed"], "final"))
+            jobs.append((r["variant"], r["seed"], "final", r["file"]))
     else:
         mode = a.mode or ("final" if final_only else "fast")
         count = a.count if a.count is not None else (2 if final_only else 3)
-        jobs = [(a.variant, s, mode) for s in seeds(a.seed, count)]
+        jobs = [(a.variant, s, mode, None) for s in seeds(a.seed, count)]
     saved = 0
-    for variant, s, mode in jobs:
+    for variant, s, mode, ref in jobs:
         prompt = graphs.BASEBODY_PROMPTS[variant]
         g = graphs.qwen_edit(models=models, image=image, prompt=prompt, seed=s, mode=mode, angle=False,
                              negative=graphs.basebody_negative(variant))
         imgs, sec = server.run(g)
         saved += save_candidate(ch, "basebody-front", f"{variant}_{s}" + ("_fast" if mode == "fast" else ""), imgs[0], {
             "variant": variant, "rev": graphs.BASEBODY_REV, "seed": s, "mode": mode, "prompt": prompt,
-            "source": front["file"], "seconds": sec}, mannequin=variant == "mannequin") is not None
+            "source": front["file"], "seconds": sec}, mannequin=variant == "mannequin", ref=ref) is not None
     if saved < len(jobs):
         print(f"[warn] 保存できたのは {saved}/{len(jobs)} 枚です")
     print(f"[next] 確認して pick {a.id} basebody-front <ファイル> で素体の正面を確定する")
 
 
 # --- 選ぶ ---
+SIDE_NAMES = {"right": "右横", "left": "左横", "face_right": "顔・右横"}
+
+
+def resolve_facing(ch, step, view, facing):
+    """横向きの候補を、実際に描かれた向きに合わせて登録する。(登録する向き, 左右反転するか) を返す。
+    Qwen は指示と逆の側を描くことがあるので、画像を見て確かめた向き（--facing）を必ず受け取る。"""
+    want = graphs.FACING.get(view)
+    if not want:
+        return view, False
+    if not facing:
+        raise StepError(f"{SIDE_NAMES[view]}は、画像を見て、顔が画像の左右どちらを向いているかを "
+                        "--facing left か --facing right で書いてください")
+    if facing == want:
+        return view, False
+    if step == "turnaround" and ch.asymmetric():
+        if view == "face_right":
+            raise StepError(f"顔が画像の{'左' if facing == 'left' else '右'}を向いているので、右横ではありません。"
+                            "左右非対称のキャラは反転できないので、別の候補を選んでください")
+        print(f"[info] 顔が画像の{'左' if facing == 'left' else '右'}を向いているので、{SIDE_NAMES[facing]}として登録します。"
+              "片側だけの小物の位置が仕様どおりか確かめてください")
+        return facing, False
+    print(f"[info] {SIDE_NAMES[view]}の向きが逆なので、書き出しで左右を反転します")
+    return view, True
+
+
+def open_view(ch, view):
+    """選んだ向きの画像を開く（反転の記録があれば左右を反転する）。"""
+    from PIL import Image, ImageOps
+    im = Image.open(ch.abs(view["file"]))
+    return ImageOps.mirror(im) if view.get("mirror") else im
+
+
 def cmd_pick(a, cfg):
     ch = Character.load(config.out_root(cfg), a.id)
     step = a.step
@@ -414,7 +463,10 @@ def cmd_pick(a, cfg):
             print("[warn] 高速設定の画像です。--finalize で通常設定に仕上げたものを選ぶのがおすすめです")
         cur = dict(ch.get(step) or {"views": {}})
         views = dict(cur.get("views", {}))
-        views[r["view"]] = dict(keep, file=rel)
+        view, mirror = resolve_facing(ch, step, r["view"], a.facing)
+        views[view] = dict(keep, file=rel, view=view)
+        if view in graphs.FACING:
+            views[view].update(facing=a.facing, mirror=mirror)
         dropped = ch.set_step(step, {"views": views}, invalidates=ch.later_than(step))
     if dropped:
         print(f"[info] 次の工程の確定を取り消しました（作り直しが必要）: {', '.join(dropped)}")
@@ -443,7 +495,10 @@ def cmd_export(a, cfg):
         (d / f"{old}.png").unlink(missing_ok=True)  # 前回の書き出しが残って混ざらないように
     names = ["front"] + order
     files = [front["file"]] + [ta["views"][v]["file"] for v in order]
-    imgs = [Image.open(ch.abs(f)) for f in files]
+    unchecked = [v for v in ta["views"] if v in graphs.FACING and "facing" not in ta["views"][v]]
+    if unchecked:
+        print(f"[warn] 向きを確かめずに選んだものがあります: {unchecked}（pick をやり直すと --facing で確かめられます）")
+    imgs = [open_view(ch, v) for v in [front] + [ta["views"][v] for v in order]]
     aligned = imaging.align(imgs)
     for n, im in zip(names, aligned):
         im.save(d / f"{n}.png")
@@ -456,7 +511,7 @@ def cmd_export(a, cfg):
               "modes": {n: ta["views"][n].get("mode") for n in order}}
     for fv in graphs.FACE_VIEWS:
         if fv in ta["views"]:
-            Image.open(ch.abs(ta["views"][fv]["file"])).save(d / f"{fv}.png")
+            open_view(ch, ta["views"][fv]).save(d / f"{fv}.png")
             result["files"][fv] = ta["views"][fv]["file"]
     spec = ch.get("spec") or {}
     if not base:  # 素体の色見本は意味がないので作らない
@@ -560,6 +615,8 @@ def build_parser():
     p.add_argument("id")
     p.add_argument("step", choices=["explore", "front", "turnaround", "basebody-front", "basebody-turnaround"])
     p.add_argument("file")
+    p.add_argument("--facing", choices=["left", "right"],
+                   help="横向きの候補で、顔が画像のどちらを向いているか（画像を見て書く。横向きでは必須）")
     p.set_defaults(fn=cmd_pick)
 
     p = sp.add_parser("export", help="位置合わせ・三面図・色見本")

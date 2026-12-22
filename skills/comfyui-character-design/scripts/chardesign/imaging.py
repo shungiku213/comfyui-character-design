@@ -1,5 +1,5 @@
 """白背景の立ち絵の後処理：自動チェック、位置合わせ、三面図、色見本、重ね合わせ。"""
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 WHITE_THRESHOLD = 235  # どれかのチャンネルがこれ未満なら「白ではない」
 
@@ -58,6 +58,57 @@ def check(img, edge=3):
         issues.append("外周が白くない（背景が入っている可能性）")
     area = mask.histogram()[255] / (w * h)
     return {"bbox": list(bbox), "height_ratio": round((y1 - y0) / h, 3), "fill": round(area, 3), "issues": issues}
+
+
+def check_face(img, edge=3):
+    """顔のアップになっているか。アップなら胸元が画像の下端で切れるので、下端に届いていなければ構図が違う。"""
+    bbox = figure_bbox(img)
+    if not bbox:
+        return {"bbox": None, "issues": ["キャラが見つからない（真っ白）"]}
+    issues = [] if bbox[3] >= img.size[1] - edge else ["顔のアップになっていない（全身が入っている可能性）"]
+    return {"bbox": list(bbox), "issues": issues}
+
+
+def _normalized(img, n=96):
+    """キャラを高さ n にそろえて中央に置いた、色の画像とマスク。キャラがいなければ None。"""
+    rgb = img.convert("RGB")
+    mask = figure_mask(rgb)
+    bbox = mask.getbbox()
+    if not bbox:
+        return None
+    w = max(1, min(n * 2, round((bbox[2] - bbox[0]) * n / (bbox[3] - bbox[1]))))
+    clean = Image.new("RGB", rgb.size, (255, 255, 255))
+    clean.paste(rgb, (0, 0), mask)
+    color, shape = Image.new("RGB", (n * 2, n), (255, 255, 255)), Image.new("L", (n * 2, n), 0)
+    color.paste(clean.crop(bbox).resize((w, n)), (n - w // 2, 0))
+    shape.paste(mask.crop(bbox).resize((w, n)), (n - w // 2, 0))
+    return color, shape.point(lambda v: 255 if v > 127 else 0)
+
+
+def compare_pose(ref, img, side=False, min_iou=0.68, flip_ratio=0.85):
+    """高速版（ref）と仕上げ版（img）で、構図と左右の向きが変わっていないかを調べる。
+    side=True（横向き）のときだけ左右を調べる。輪郭だけでは左右を見分けにくいので、色の差で比べる。
+    しきい値は 2026-12 のテスト画像から決めた（逆だった組の比は0.48、正常な組は1.07以上。
+    構図が崩れた組の一致度は0.58、正常な組は0.79以上）。"""
+    a, b = _normalized(ref), _normalized(img)
+    if not a or not b:
+        return {"issues": ["キャラが見つからない（真っ白）"]}
+
+    def score(x, y):
+        union = ImageChops.lighter(x[1], y[1]).histogram()[255]
+        both = ImageChops.darker(x[1], y[1]).histogram()[255]
+        diff = sum(_pixels(ImageChops.difference(x[0], y[0]).convert("L")))
+        return both / union, diff / union
+
+    iou, diff = score(a, b)
+    flip_iou, flip_diff = score(a, tuple(ImageOps.mirror(x) for x in b))
+    issues = []
+    if side and flip_diff < diff * flip_ratio:
+        issues.append("高速版と左右が逆")
+    if (max(iou, flip_iou) if side else iou) < min_iou:
+        issues.append("高速版から構図が変わった")
+    return {"iou": round(iou, 2), "flip_iou": round(flip_iou, 2), "diff": round(diff, 1),
+            "flip_diff": round(flip_diff, 1), "issues": issues}
 
 
 def check_material(img, chroma=20, limit=0.05):

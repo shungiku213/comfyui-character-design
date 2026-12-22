@@ -114,3 +114,7 @@ petite, tall, slim, muscular, smile, serious, expressionless, smug, confident
 
 ### 所要時間（RTX 3060 Ti）
 - 832×1216・28ステップ: 1枚あたり約17〜19秒
+
+## ロゴ・商標を避ける
+- 靴は `plain white sneakers`、`plain black loafers` のように `plain` をつける。`white sneakers` だけだと、既存ブランドに似たハイカットやマークが出た（2026-12-20）。同じシード4つで比べると、`plain` をつけた4枚はどれも側面が無地だった（2026-12-22）。
+- 既定のネガティブに `logo, brand logo, brand name` が入っている。紋章のあるデザインを消さないよう、`emblem` は入れていない。
