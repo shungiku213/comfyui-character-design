@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import comfy as cf
 from . import config, graphs, tags
-from .character import ADULT_AGE, SETTINGS_FILE, SETTINGS_TEMPLATE, Character, StepError
+from .character import SETTINGS_FILE, SETTINGS_TEMPLATE, Character, StepError
 
 FRONT_TAGS = "full body, standing, straight-on, looking at viewer, expressionless, closed mouth"
 FRONT_DROP = ("smile", "grin", "open mouth", "looking back", "looking away", "from side", "from behind",
@@ -52,19 +52,13 @@ def job_negative(p):
     return tags.compose(p.get("negative_replace") or graphs.DEFAULT_NEGATIVE, p.get("negative") or "")
 
 
-def save_candidate(ch, step, name, data, rec, full_body=True, mannequin=False, ref=None):
-    """画像を保存して自動チェックし、manifest に記録する。
+def save_candidate(ch, step, name, data, rec, full_body=True, ref=None):
+    """画像を保存して自動チェックし、manifest に記録する。候補は常に保存する。
+    自動チェック（余白・背景など）は注記として付けるだけで、候補を除外しない。
     顔のアップ（full_body=False）は端で切れるのが正しいので、アップになっているかだけを調べる。
-    ref に高速版のファイル名を渡すと、仕上げで構図や左右が変わっていないかも調べる。
-    mannequin=True のとき、灰色の人台になっていない画像は保存せず None を返す。"""
+    ref に高速版のファイル名を渡すと、仕上げで構図や左右が変わっていないかも調べる。"""
     from PIL import Image
     from . import imaging
-    if mannequin:
-        mat = imaging.check_material(Image.open(io.BytesIO(data)))
-        if mat["issues"]:
-            print(f"[ng] {name} は保存しません  {' / '.join(mat['issues'])}", flush=True)
-            return None
-        rec = dict(rec, material=mat)
     d = ch.step_dir(step)
     path = d / f"{name}.png"
     n = 1
@@ -215,16 +209,14 @@ def cmd_spec(a, cfg):
     # 既定値 < 設定ファイル < コマンドの指定
     v = dict(SETTINGS_TEMPLATE)
     v.update({k: x for k, x in ch.load_settings().items() if x is not None})
-    v.update({k: getattr(a, k) for k in SETTINGS_TEMPLATE if getattr(a, k) is not None})
+    v.update({k: getattr(a, k) for k in SETTINGS_TEMPLATE if hasattr(a, k) and getattr(a, k) is not None})
     asym = parse_asym(v["asym"])
     pal = tags.split(v["palette"])
     if not pal:
         raise StepError(f"配色タグ（色つき）が必要です。--palette か {SETTINGS_FILE} の palette に書いてください")
-    if v["age"] is not None and v["age"] < 0:
-        raise StepError("age は0以上の整数で書いてください")
     dropped = ch.set_step("spec", {"lead": v["lead"], "palette": ", ".join(pal), "base": v["base"],
-                                   "back": v["back"], "asymmetry": asym, "colors": v["colors"], "age": v["age"],
-                                   "age_conflict": a.age_conflict or None},
+                                   "back": v["back"], "asymmetry": asym, "colors": v["colors"],
+                                   "adult": v["adult"] is True},
                           invalidates=ch.later_than("spec"))
     bleeding = tags.bleeding_hair_accessories(", ".join([*pal, v["base"]]))
     if bleeding:
@@ -330,41 +322,38 @@ def cmd_turnaround(a, cfg):
             for v in views:
                 distance = a.distance + " shot"
                 jobs.append((v, s, a.mode, distance, graphs.view_prompt(v, distance), v in graphs.MIRROR_VIEWS, None))
-    negative = graphs.basebody_negative(variant) if variant else graphs.QWEN_NEGATIVE
-    extra = {"variant": variant, "rev": graphs.BASEBODY_REV} if variant else {}
+    negative = variant_negative(variant) if variant else graphs.QWEN_NEGATIVE
+    extra = {"variant": variant} if variant else {}
     images = {m: server.upload(padded_source(ch, step, src["file"], mirror=m)) for m in sorted({j[5] for j in jobs})}
-    saved = 0
+    saved = []
     for view, s, mode, distance, prompt, mirrored, ref in jobs:
         g = graphs.qwen_edit(models=models, image=images[mirrored], prompt=prompt, seed=s, mode=mode,
                              negative=negative)
         imgs, sec = server.run(g)
         data = mirror_png(imgs[0]) if mirrored else imgs[0]
-        saved += save_candidate(ch, step, f"{view}_{s}" + ("_fast" if mode == "fast" else ""), data, {
+        path = save_candidate(ch, step, f"{view}_{s}" + ("_fast" if mode == "fast" else ""), data, {
             "view": view, "mirrored": mirrored, "seed": s, "mode": mode, "distance": distance, "prompt": prompt, "source": src["file"],
             "seconds": sec, **extra},
-            full_body=view not in graphs.FACE_VIEWS, mannequin=variant == "mannequin", ref=ref) is not None
-    if saved < len(jobs):
-        print(f"[warn] 保存できたのは {saved}/{len(jobs)} 枚です")
-    print(f"[next] 確認して、良いものを --finalize で通常設定に仕上げ、pick {a.id} {step} <ファイル> で選ぶ")
+            full_body=view not in graphs.FACE_VIEWS, ref=ref)
+        saved.append(path.name)
+    print(f"[candidates] {', '.join(saved)}")
+    if a.target == "basebody":
+        print(f"[next] 候補の一覧をユーザーに伝え、選んだものを --finalize で仕上げるか、"
+              f"pick {a.id} {step} <ファイル> --facing <left|right> で確定する（向きはユーザーの申告）")
+    else:
+        print(f"[next] 確認して、良いものを --finalize で通常設定に仕上げ、pick {a.id} {step} <ファイル> で選ぶ")
 
 
-# --- 素体 ---
-def require_variant(ch, variant):
-    """この種類の素体を、このキャラで作ってよいかを仕様の記録だけで決める。"""
-    if variant not in graphs.BASEBODY_PROMPTS:
-        raise StepError(f"素体の種類 {variant} は使えません。使えるもの: {list(graphs.BASEBODY_PROMPTS)}")
-    if variant in graphs.BASEBODY_ADULT_ONLY and not ch.recorded_adult():
-        spec = ch.get("spec") or {}
-        why = spec.get("age_conflict") or f"年齢の記録: {spec.get('age')}"
-        raise StepError(f"{variant} は、仕様に{ADULT_AGE}歳以上と記録されたキャラでだけ作れます（{why}）。"
-                        "plain_clothes か mannequin を使ってください")
+# --- 素体（モデリング用資料。指示文は利用者が定義するバリアント） ---
+def require_adult(ch):
+    """素体工程の前提。設定ファイルの adult の値だけで決める。"""
+    if not ch.adult_declared():
+        raise StepError(f"素体工程は、{SETTINGS_FILE} に adult: true と書かれたキャラでだけ実行できます")
 
 
 def require_basebody(ch, rec, label):
-    """素体の記録が、今の指示文とチェックで作られたものかを確かめる。"""
-    if rec.get("rev") != graphs.BASEBODY_REV:
-        raise StepError(f"{label} は古い指示文で作った素体なので使えません。basebody で作り直してください")
-    require_variant(ch, rec.get("variant"))
+    """素体の後続工程の前提（adult の宣言）を確認する。元画像の一致は呼び出し側で確かめる。"""
+    require_adult(ch)
 
 
 def require_basebody_front(ch):
@@ -373,43 +362,61 @@ def require_basebody_front(ch):
     return src
 
 
+def resolve_variant(variants, name):
+    """使うバリアントを決める。指定がなく、テンプレートに1つだけならそれを使う。"""
+    if name:
+        if name not in variants:
+            raise StepError(f"バリアント {name} はテンプレートにありません。使えるもの: {list(variants)}"
+                            f"（{config.prompts_path()}）")
+        return name
+    if len(variants) == 1:
+        return next(iter(variants))
+    raise StepError(f"--variant でバリアントを指定してください。使えるもの: {list(variants)}")
+
+
+def variant_negative(name):
+    """バリアントのネガティブ（既定のQwenネガティブに追加する）。"""
+    v = config.load_basebody_variants().get(name)
+    if v is None:
+        raise StepError(f"バリアント {name} はテンプレートにありません（{config.prompts_path()}）")
+    return graphs.QWEN_NEGATIVE + (", " + v["negative"] if v.get("negative") else "")
+
+
 def cmd_basebody(a, cfg):
     ch = Character.load(config.out_root(cfg), a.id)
     front = ch.require("front", "先に正面像を確定してください")
-    final_only = a.variant in graphs.BASEBODY_FINAL_ONLY
-    if a.finalize:
-        for f in a.finalize:
-            require_basebody(ch, ch.find_record("basebody-front", f), f)
-    else:
-        require_variant(ch, a.variant)
-        if final_only and a.mode == "fast":
-            raise StepError(f"{a.variant} は、ネガティブが効く通常設定（final）でだけ作れます")
-    server = main_server(cfg)
-    image = server.upload(padded_source(ch, "basebody-front", front["file"]))
-    models = qwen_models(cfg)
-    jobs = []
+    require_adult(ch)
+    jobs = []  # (variant, seed, mode, 比べる高速版, prompt, negative)
     if a.finalize:
         for f in a.finalize:
             r = ch.find_record("basebody-front", f)
             if r["source"] != front["file"]:
                 raise StepError(f"{r['file']} は今の正面像から作ったものではありません")
-            jobs.append((r["variant"], r["seed"], "final", r["file"]))
+            jobs.append((r["variant"], r["seed"], "final", r["file"], r["prompt"],
+                         r.get("negative") or graphs.QWEN_NEGATIVE))
     else:
-        mode = a.mode or ("final" if final_only else "fast")
-        count = a.count if a.count is not None else (2 if final_only else 3)
-        jobs = [(a.variant, s, mode, None) for s in seeds(a.seed, count)]
-    saved = 0
-    for variant, s, mode, ref in jobs:
-        prompt = graphs.BASEBODY_PROMPTS[variant]
+        variants = config.load_basebody_variants()
+        name = resolve_variant(variants, a.variant)
+        v = variants[name]
+        mode = a.mode or v.get("mode") or "fast"
+        count = a.count if a.count is not None else (v.get("count") or 3)
+        negative = graphs.QWEN_NEGATIVE + (", " + v["negative"] if v.get("negative") else "")
+        jobs = [(name, s, mode, None, v["prompt"], negative) for s in seeds(a.seed, count)]
+    server = main_server(cfg)
+    image = server.upload(padded_source(ch, "basebody-front", front["file"]))
+    models = qwen_models(cfg)
+    saved = []
+    for variant, s, mode, ref, prompt, negative in jobs:
         g = graphs.qwen_edit(models=models, image=image, prompt=prompt, seed=s, mode=mode, angle=False,
-                             negative=graphs.basebody_negative(variant))
+                             negative=negative)
         imgs, sec = server.run(g)
-        saved += save_candidate(ch, "basebody-front", f"{variant}_{s}" + ("_fast" if mode == "fast" else ""), imgs[0], {
-            "variant": variant, "rev": graphs.BASEBODY_REV, "seed": s, "mode": mode, "prompt": prompt,
-            "source": front["file"], "seconds": sec}, mannequin=variant == "mannequin", ref=ref) is not None
-    if saved < len(jobs):
-        print(f"[warn] 保存できたのは {saved}/{len(jobs)} 枚です")
-    print(f"[next] 確認して pick {a.id} basebody-front <ファイル> で素体の正面を確定する")
+        path = save_candidate(ch, "basebody-front", f"{variant}_{s}" + ("_fast" if mode == "fast" else ""), imgs[0], {
+            "variant": variant, "seed": s, "mode": mode, "prompt": prompt, "negative": negative,
+            "source": front["file"], "seconds": sec}, ref=ref)
+        saved.append(path.name)
+    print(f"[candidates] {', '.join(saved)}")
+    print(f"[next] 候補の一覧をユーザーに伝え、選んだものを --finalize で仕上げるか、"
+          f"pick {a.id} basebody-front <ファイル> で確定する")
 
 
 # --- 選ぶ ---
@@ -418,12 +425,13 @@ SIDE_NAMES = {"right": "右横", "left": "左横", "face_right": "顔・右横"}
 
 def resolve_facing(ch, step, view, facing):
     """横向きの候補を、実際に描かれた向きに合わせて登録する。(登録する向き, 左右反転するか) を返す。
-    Qwen は指示と逆の側を描くことがあるので、画像を見て確かめた向き（--facing）を必ず受け取る。"""
+    Qwen は指示と逆の側を描くことがあるので、実際の向き（--facing）を必ず受け取る。
+    素体工程では向きはユーザーの申告を受け取り、伝達するだけにする。"""
     want = graphs.FACING.get(view)
     if not want:
         return view, False
     if not facing:
-        raise StepError(f"{SIDE_NAMES[view]}は、画像を見て、顔が画像の左右どちらを向いているかを "
+        raise StepError(f"{SIDE_NAMES[view]}は、顔が画像の左右どちらを向いているかを "
                         "--facing left か --facing right で書いてください")
     if facing == want:
         return view, False
@@ -454,7 +462,7 @@ def cmd_pick(a, cfg):
         raise StepError(f"{rel} がありません")
     if r.get("check", {}).get("issues"):
         print(f"[warn] 自動チェックの指摘: {' / '.join(r['check']['issues'])}")
-    keep = {k: r.get(k) for k in ("seed", "prompt", "mode", "view", "variant", "rev", "source") if r.get(k) is not None}
+    keep = {k: r.get(k) for k in ("seed", "prompt", "negative", "mode", "view", "variant", "source") if r.get(k) is not None}
     if step in ("explore", "front", "basebody-front"):
         if step == "front":
             spec = ch.require("spec", "先に仕様を決めてください")
@@ -593,8 +601,6 @@ def build_parser():
     p.add_argument("--lead", help="人数のタグ（既定は 1girl, solo）")
     p.add_argument("--back", help="背面の仕様（後ろ髪・背中側の形）")
     p.add_argument("--asym", help="左右非対称の要素（例: 'left: hair clip; right: pocket'）。キャラ自身の左右。なければ「なし」")
-    p.add_argument("--age", type=int, help="キャラの年齢設定。書かなければ未記録")
-    p.add_argument("--age-conflict", help="年齢設定が条件や見た目と食い違うとき、その理由")
     p.add_argument("--colors", type=int, help="主な色の数（3〜4。既定は4）")
     p.set_defaults(fn=cmd_spec)
 
@@ -625,10 +631,10 @@ def build_parser():
 
     p = sp.add_parser("basebody", help="素体の正面（メインPC、追加の工程）")
     p.add_argument("id")
-    p.add_argument("--variant", choices=list(graphs.BASEBODY_PROMPTS), default="plain_clothes")
-    p.add_argument("--count", type=int, help="既定は3枚（mannequin は2枚）")
+    p.add_argument("--variant", help="指示文テンプレートのバリアント名（テンプレートに1つだけなら省略可）")
+    p.add_argument("--count", type=int, help="候補の枚数（既定はテンプレートの count、なければ3枚）")
     p.add_argument("--seed", type=int, default=-1)
-    p.add_argument("--mode", choices=["fast", "final"], help="既定は fast（mannequin は final だけ）")
+    p.add_argument("--mode", choices=["fast", "final"], help="既定はテンプレートの mode、なければ fast")
     p.add_argument("--finalize", nargs="+")
     p.set_defaults(fn=cmd_basebody)
 
@@ -637,7 +643,7 @@ def build_parser():
     p.add_argument("step", choices=["explore", "front", "turnaround", "basebody-front", "basebody-turnaround"])
     p.add_argument("file")
     p.add_argument("--facing", choices=["left", "right"],
-                   help="横向きの候補で、顔が画像のどちらを向いているか（画像を見て書く。横向きでは必須）")
+                   help="横向きの候補で、顔が画像のどちらを向いているか（横向きでは必須。素体ではユーザーの申告）")
     p.set_defaults(fn=cmd_pick)
 
     p = sp.add_parser("export", help="位置合わせ・三面図・色見本")

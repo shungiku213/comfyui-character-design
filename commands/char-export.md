@@ -7,5 +7,5 @@ comfyui-character-design スキルを読み、「5. 書き出し」の手順で�
 
 対象: $ARGUMENTS（キャラIDがなければ `list` で一覧を出して聞く）
 
-- `export` のあと、`sheet.png`・`sheet_guides.png`・`palette.png`（素体なら `overlay_clothed.png` も）を Read で確認し、ずれや気になる点があれば具体的に伝える。
+- `export` のあと、`sheet.png`・`sheet_guides.png`・`palette.png` を Read で確認し、ずれや気になる点があれば具体的に伝える。`--target basebody` のときは画像を読まず、出力フォルダとファイル一覧を伝えて、重ね合わせ（`overlay_clothed.png`）の確認はユーザーに任せる。
 - 出力フォルダのパスと、できたファイルの一覧を伝える。

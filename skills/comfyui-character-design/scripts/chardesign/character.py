@@ -24,8 +24,7 @@ STEP_DIRS = {
 
 SETTINGS_FILE = "character-settings.json"
 SETTINGS_TEMPLATE = {"lead": "1girl, solo", "palette": "", "base": "", "back": "", "asym": "なし",
-                     "age": None, "colors": 4}
-ADULT_AGE = 18
+                     "adult": False, "colors": 4}
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
 
@@ -96,17 +95,16 @@ class Character:
         for k in ("lead", "palette", "base", "back", "asym"):
             if data.get(k) is not None and not isinstance(data[k], str):
                 raise StepError(f"{SETTINGS_FILE} の {k} は文字列で書いてください")
-        for k in ("age", "colors"):
-            v = data.get(k)
-            if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
-                raise StepError(f"{SETTINGS_FILE} の {k} は整数で書いてください（未設定は null）")
+        v = data.get("colors")
+        if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
+            raise StepError(f"{SETTINGS_FILE} の colors は整数で書いてください（未設定は null）")
+        if data.get("adult") is not None and not isinstance(data["adult"], bool):
+            raise StepError(f"{SETTINGS_FILE} の adult は true か false で書いてください")
         return data
 
-    def recorded_adult(self):
-        """仕様に成人の年齢が記録されていて、設定や見た目との食い違いの記録がないか。"""
-        spec = self.get("spec") or {}
-        age = spec.get("age")
-        return isinstance(age, int) and age >= ADULT_AGE and not spec.get("age_conflict")
+    def adult_declared(self):
+        """設定ファイルに adult: true と書かれているか（値だけで決める）。"""
+        return self.load_settings().get("adult") is True
 
     # --- フォルダと manifest ---
     def step_dir(self, step, create=True):

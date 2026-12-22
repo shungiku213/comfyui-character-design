@@ -1,4 +1,4 @@
-"""素体・年齢の記録・設定ファイルのテスト（ComfyUI なしで動く部分）。
+"""素体工程・設定ファイル・指示文テンプレートのテスト（ComfyUI なしで動く部分）。
 
 実行: <venv_python> -m unittest discover -s tests -v   （スキルのフォルダで）
 """
@@ -16,11 +16,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from PIL import Image, ImageDraw  # noqa: E402
 
-from chardesign import cli, graphs, imaging  # noqa: E402
+from chardesign import cli  # noqa: E402
 from chardesign.character import Character, StepError  # noqa: E402
 
 GRAY = (190, 188, 185)
-SKIN = (250, 222, 205)
+COLORED = (200, 120, 90)
+
+VARIANTS = {"basebody": {
+    "v1": {"prompt": "template prompt one", "negative": "extra negative", "mode": "final", "count": 2},
+    "v2": {"prompt": "template prompt two"},
+}}
 
 
 def figure(color=GRAY):
@@ -63,37 +68,15 @@ class AsymTest(unittest.TestCase):
             cli.parse_asym("hair clip")
 
 
-class MaterialTest(unittest.TestCase):
-    def test_gray_ok_skin_ng(self):
-        self.assertEqual(imaging.check_material(figure())["issues"], [])
-        self.assertTrue(imaging.check_material(figure(SKIN))["issues"])
-
-    def test_partial_skin_ng(self):
-        img = figure()
-        ImageDraw.Draw(img).rectangle([160, 60, 240, 130], fill=SKIN)  # 頭だけ肌色
-        self.assertTrue(imaging.check_material(img)["issues"])
-
-    def test_blank_ng(self):
-        self.assertTrue(imaging.check_material(Image.new("RGB", (400, 600), (255, 255, 255)))["issues"])
-
-
-class PromptTest(unittest.TestCase):
-    def test_variants(self):
-        self.assertEqual(set(graphs.BASEBODY_PROMPTS), {"plain_clothes", "mannequin", "swimsuit"})
-        for v, p in graphs.BASEBODY_PROMPTS.items():
-            self.assertNotIn("remove the clothes", p.lower(), v)
-        m = graphs.BASEBODY_PROMPTS["mannequin"].lower()
-        for word in ("no face", "no hair", "no anatomical detail", "flat chest", "pure white"):
-            self.assertIn(word, m)
-        self.assertIn("nude", graphs.basebody_negative("mannequin"))
-
-
 class FlowTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         cfg = Path(self.tmp) / "config.json"
         cfg.write_text(json.dumps({"out_root": self.tmp}), encoding="utf-8")
-        p = mock.patch.dict(os.environ, {"CHARDESIGN_CONFIG": str(cfg)})
+        self.prompts = Path(self.tmp) / "prompts.local.json"
+        self.prompts.write_text(json.dumps(VARIANTS), encoding="utf-8")
+        p = mock.patch.dict(os.environ, {"CHARDESIGN_CONFIG": str(cfg),
+                                         "CHARDESIGN_PROMPTS": str(self.prompts)})
         p.start()
         self.addCleanup(p.stop)
         self.server = FakeServer()
@@ -115,13 +98,16 @@ class FlowTest(unittest.TestCase):
     def ch(self):
         return Character.load(self.tmp, "c01")
 
-    def make(self, **spec):
+    def make(self, adult=True):
         ch = Character.create(self.tmp, "c01", "テスト")
         figure().save(ch.step_dir("explore") / "p.png")
         ch.set_step("explore", {"file": "01_explore/p.png"})
-        ch.set_step("spec", dict({"lead": "1girl, solo", "palette": "red hair", "base": "", "asymmetry": []}, **spec))
+        ch.set_step("spec", {"lead": "1girl, solo", "palette": "red hair", "base": "", "asymmetry": []})
         figure().save(ch.step_dir("front") / "f.png")
         ch.set_step("front", {"file": "02_front/f.png"})
+        if adult is not None:
+            (ch.dir / "character-settings.json").write_text(
+                json.dumps({"adult": adult}), encoding="utf-8")
         return ch
 
     def files(self, step="basebody-front"):
@@ -133,15 +119,15 @@ class FlowTest(unittest.TestCase):
         self.run_("spec", "c01", "--init")
         path = ch.dir / "character-settings.json"
         data = json.loads(path.read_text(encoding="utf-8"))
-        self.assertIsNone(data["age"])
+        self.assertIs(data["adult"], False)
         ch.set_step("explore", {"file": "x.png"})
         self.fails("spec", "c01")  # 配色が空のまま
-        data.update(palette="silver hair", age=24)
+        data.update(palette="silver hair", adult=True)
         path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         self.fails("spec", "c01", "--init")  # 書いた設定を上書きしない
         self.run_("spec", "c01")
         spec = self.ch().get("spec")
-        self.assertEqual((spec["palette"], spec["age"], spec["asymmetry"]), ("silver hair", 24, []))
+        self.assertEqual((spec["palette"], spec["adult"], spec["asymmetry"]), ("silver hair", True, []))
         self.run_("spec", "c01", "--palette", "black hair")  # コマンドの指定が優先
         self.assertEqual(self.ch().get("spec")["palette"], "black hair")
 
@@ -149,81 +135,94 @@ class FlowTest(unittest.TestCase):
         ch = Character.create(self.tmp, "c01", "")
         ch.set_step("explore", {"file": "x.png"})
         path = ch.dir / "character-settings.json"
-        for bad in ({"age": "24"}, {"age": True}, {"age": -1}, {"adult": True}):
+        for bad in ({"adult": "true"}, {"adult": 1}, {"age": 24}):
             path.write_text(json.dumps(dict({"palette": "red hair"}, **bad)), encoding="utf-8")
             self.fails("spec", "c01")
         path.write_text("{", encoding="utf-8")
         self.assertIn("character-settings.json", self.fails("spec", "c01"))
 
-    # --- 年齢 ---
-    def test_swimsuit_needs_recorded_adult(self):
-        ch = self.make()
-        for spec in ({}, {"age": 17}, {"age": 24, "age_conflict": "条件に中学生とある"}):
-            ch.data["steps"]["spec"] = dict({"palette": "red hair", "asymmetry": []}, **spec)
-            ch.save()
-            self.assertIn("swimsuit", self.fails("basebody", "c01", "--variant", "swimsuit"))
-        self.assertEqual(self.server.graphs, [])  # 生成そのものをしない
-        ch.data["steps"]["spec"] = {"palette": "red hair", "asymmetry": [], "age": 18}
-        ch.save()
-        self.run_("basebody", "c01", "--variant", "swimsuit", "--count", "1")
-        self.assertEqual(len(self.files()), 1)
+    # --- adult の宣言 ---
+    def test_basebody_needs_adult_true(self):
+        for adult in (None, False):
+            ch = self.make(adult=adult)
+            self.assertIn("adult", self.fails("basebody", "c01", "--variant", "v1"))
+            self.assertEqual(self.server.graphs, [])  # 生成そのものをしない
+            (ch.dir / "character-settings.json").write_text(
+                json.dumps({"adult": True}), encoding="utf-8")
+            self.run_("basebody", "c01", "--variant", "v1", "--count", "1")
+            self.assertEqual(len(self.files()), 1)
+            break
 
     def test_adult_gate_in_later_steps(self):
-        ch = self.make(age=24)
-        self.run_("basebody", "c01", "--variant", "swimsuit", "--count", "1")
+        ch = self.make()
+        self.run_("basebody", "c01", "--variant", "v1", "--count", "1")
         f = self.files()[0]
         self.run_("pick", "c01", "basebody-front", f)
-        ch = self.ch()
-        ch.data["steps"]["spec"]["age"] = None
-        ch.save()
+        (ch.dir / "character-settings.json").write_text(
+            json.dumps({"adult": False}), encoding="utf-8")
         self.fails("pick", "c01", "basebody-front", f)
         self.fails("basebody", "c01", "--finalize", f)
         self.fails("turnaround", "c01", "--target", "basebody")
         self.fails("export", "c01", "--target", "basebody")
 
-    # --- 種類ごとの動き ---
-    def test_default_is_plain_clothes_without_age(self):
+    # --- 指示文テンプレート ---
+    def test_template_missing_makes_scaffold(self):
         self.make()
-        self.run_("basebody", "c01")
-        self.assertEqual(len(self.files()), 3)
-        self.assertTrue(all(f.startswith("plain_clothes_") for f in self.files()))
+        self.prompts.unlink()
+        err = self.fails("basebody", "c01")
+        self.assertIn("prompts.local.json", err)
+        data = json.loads(self.prompts.read_text(encoding="utf-8"))
+        variant = next(iter(data["basebody"].values()))
+        self.assertEqual(variant["prompt"], "")  # 文面は入れない
+        self.fails("basebody", "c01")  # 雛形のままでは生成しない
+        self.assertEqual(self.server.graphs, [])
 
-    def test_mannequin_final_only(self):
+    def test_template_bad_values(self):
         self.make()
-        self.fails("basebody", "c01", "--variant", "mannequin", "--mode", "fast")
-        self.run_("basebody", "c01", "--variant", "mannequin")
-        self.assertEqual(len(self.server.graphs), 2)
-        self.assertEqual(self.server.graphs[0]["15"]["inputs"]["cfg"], 4.0)  # ネガティブが効く設定
-        self.assertIn("nipples", self.server.graphs[0]["13"]["inputs"]["prompt"])
+        for bad in ({"basebody": {"v": {"prompt": "x", "unknown": 1}}},
+                    {"basebody": {"v": {"negative": "x"}}},
+                    {"basebody": {"v": {"prompt": "x", "mode": "slow"}}},
+                    {"basebody": {"v": {"prompt": "x", "count": 0}}}):
+            self.prompts.write_text(json.dumps(bad), encoding="utf-8")
+            self.fails("basebody", "c01")
 
-    def test_colored_mannequin_is_not_saved(self):
+    def test_variant_resolution(self):
         self.make()
-        self.server.color = SKIN
-        o = self.run_("basebody", "c01", "--variant", "mannequin")
-        self.assertIn("0/2", o)
-        self.assertEqual(self.files(), [])
-        self.assertEqual(list(self.ch().step_dir("basebody-front").glob("mannequin_*.png")), [])
+        # 複数あって指定がなければ一覧を出して止まる
+        err = self.fails("basebody", "c01")
+        self.assertIn("v1", err)
+        self.assertIn("v2", err)
+        # 知らない名前も止まる
+        self.assertIn("v9", self.fails("basebody", "c01", "--variant", "v9"))
+        # 1つだけなら指定なしでそれを使う
+        self.prompts.write_text(json.dumps({"basebody": {"only": {"prompt": "p"}}}), encoding="utf-8")
+        self.run_("basebody", "c01", "--count", "1")
+        self.assertTrue(self.files()[0].startswith("only_"))
 
-    def test_old_candidates_rejected(self):
-        ch = self.make(age=24)
-        figure().save(ch.step_dir("basebody-front") / "mannequin_1_fast.png")
-        ch.add_record("basebody-front", {"file": "mannequin_1_fast.png", "variant": "mannequin", "seed": 1,
-                                         "mode": "fast", "source": "02_front/f.png"})
-        self.fails("pick", "c01", "basebody-front", "mannequin_1_fast.png")
-        self.fails("basebody", "c01", "--finalize", "mannequin_1_fast.png")
-        ch = self.ch()
-        ch.set_step("basebody-front", {"file": "basebody/front/mannequin_1_fast.png", "variant": "mannequin"})
-        self.fails("turnaround", "c01", "--target", "basebody")
-
-    def test_mannequin_through_export(self):
+    def test_template_values_are_used(self):
         self.make()
-        self.run_("basebody", "c01", "--variant", "mannequin", "--count", "1")
+        o = self.run_("basebody", "c01", "--variant", "v1")
+        self.assertEqual(len(self.files()), 2)  # テンプレートの count
+        g = self.server.graphs[0]
+        self.assertEqual(g["11"]["inputs"]["prompt"], "template prompt one")
+        self.assertIn("extra negative", g["13"]["inputs"]["prompt"])
+        self.assertEqual(g["15"]["inputs"]["cfg"], 4.0)  # テンプレートの mode: final
+        for f in self.files():
+            self.assertIn(f, o)  # 候補の一覧が出力される
+
+    def test_candidates_are_always_saved(self):
+        self.make()
+        self.server.color = COLORED
+        self.run_("basebody", "c01", "--variant", "v2")
+        self.assertEqual(len(self.files()), 3)  # 既定の枚数。除外されない
+
+    def test_through_export(self):
+        self.make()
+        self.run_("basebody", "c01", "--variant", "v1", "--count", "1")
         self.run_("pick", "c01", "basebody-front", self.files()[0])
-        self.server.color = SKIN  # 横・背面でも肌色なら保存しない
         self.run_("turnaround", "c01", "--target", "basebody", "--seeds", "1")
-        self.assertEqual(self.files("basebody-turnaround"), [])
-        self.server.color = GRAY
-        self.run_("turnaround", "c01", "--target", "basebody", "--seeds", "1")
+        # 横・背面のネガティブにもバリアントの値が使われる
+        self.assertIn("extra negative", self.server.graphs[-1]["13"]["inputs"]["prompt"])
         for f in self.files("basebody-turnaround"):
             self.run_("pick", "c01", "basebody-turnaround", f, "--facing", "right")
         self.run_("export", "c01", "--target", "basebody")
