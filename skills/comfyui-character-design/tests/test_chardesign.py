@@ -114,7 +114,7 @@ class GraphsTest(unittest.TestCase):
     def test_view_prompt_distance(self):
         self.assertIn("wide shot", graphs.view_prompt("back", "wide shot"))
         self.assertIn("close-up", graphs.view_prompt("face_front", "wide shot"))
-        self.assertTrue(graphs.view_prompt("right").endswith("medium shot, plain white background"))
+        self.assertTrue(graphs.view_prompt("right").startswith("<sks> right side view eye-level shot medium shot, plain white background"))
 
     def test_view_prompt_format(self):
         for v, p in graphs.VIEW_PROMPTS.items():
@@ -257,7 +257,7 @@ class CharacterTest(unittest.TestCase):
         with self.assertRaises(SystemExit):  # 向きがそろう前は書き出せない
             run("export", "c01")
         for v in ("right", "back", "left", "face_front"):
-            run("pick", "c01", "turnaround", f"{v}_9.png")
+            run("pick", "c01", "turnaround", f"{v}_9.png", "--facing", "left" if v == "left" else "right")
         run("export", "c01")
         d = Path(self.tmp) / "c01" / "04_export"
         for f in ("front.png", "right.png", "back.png", "left.png", "sheet.png", "sheet_guides.png",
@@ -271,7 +271,7 @@ class CharacterTest(unittest.TestCase):
         src = Character.load(self.tmp, "c01").get("front")["file"]
         for v in ("right", "back"):
             self.add(ch, "turnaround", f"{v}_10.png", view=v, seed=10, mode="final", source=src)
-            run("pick", "c01", "turnaround", f"{v}_10.png")
+            run("pick", "c01", "turnaround", f"{v}_10.png", "--facing", "right")
         run("export", "c01")
         self.assertFalse((d / "left.png").exists())
         self.assertFalse((d / "face_front.png").exists())

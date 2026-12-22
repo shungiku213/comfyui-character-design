@@ -7,6 +7,8 @@ DEFAULT_NEGATIVE = (
     "lowres, bad anatomy, bad hands, text, error, missing finger, extra digits, fewer digits, "
     "cropped, worst quality, low quality, low score, bad score, average score, signature, watermark, "
     "username, blurry, "
+    # 販売時の商標リスクを避ける。emblem は騎士の紋章なども消すので入れない
+    "logo, brand logo, brand name, "
     # 白背景を守る
     "scenery, outdoors, landscape, tree, rock, sky, cloud, building, "
     "aura, magic circle, energy, swirl, special effects, light particles"
@@ -51,7 +53,7 @@ def animagine(*, ckpt, prompt, negative, width, height, seed, steps=28, cfg=5.0,
 
 
 # ネガティブは CFG が1の高速設定では効かず、通常設定（CFG 4）でだけ効く
-QWEN_NEGATIVE = "scenery, background, landscape, outdoors"
+QWEN_NEGATIVE = "scenery, background, landscape, outdoors, logo, brand logo, brand name, text"
 
 # 高速（Lightning LoRA・4ステップ）と通常（LoRAなし・40ステップ）
 QWEN_MODES = {
@@ -102,15 +104,26 @@ def qwen_edit(*, models, image, prompt, seed, mode="fast", angle=True, negative=
 # アングルLoRAの指示文。<sks> と「向き・高さ・距離」の順番は変えない（LoRAの決まり）。
 # 何も足さないと背景（街並みなど）が描かれるので、末尾に白背景の指示を足す。
 # 距離は wide shot だと向きごとに大きさがばらつき、medium shot でも全身が入った（2026-12 の試行）。
+# 横向きの癖（高速設定、2026-12-22 の試行）: 「right side view」と書くと、必ず画像の左を向いた絵（キャラの左側）になる
+# （12枚中12枚）。文で向きを指定しても安定しない（右横は最もよい文でも8/9、左横は1/3）ので、この癖をそのまま使う。
+#   left:  そのまま作る。
+#   right: 左右を反転した正面像から作り、できた画像を反転して戻す（MIRROR_VIEWS）。小物の左右も正しくなる。
+# 顔・右横は、反転だと斜め向きになったので、向きの文を足して作る（3枚中3枚が真横）。
+# 「ロゴなし」の指示は効かない（正面像の靴がそのまま引き継がれる）。ロゴは正面像で防ぐ。
 WHITE_BG = ", plain white background"
+_SIDE = "<sks> right side view eye-level shot medium shot" + WHITE_BG
 VIEW_PROMPTS = {
-    "right": "<sks> right side view eye-level shot medium shot" + WHITE_BG,
+    "right": _SIDE,
     "back": "<sks> back view eye-level shot medium shot" + WHITE_BG,
-    "left": "<sks> left side view eye-level shot medium shot" + WHITE_BG,
+    "left": _SIDE,
     "face_front": "<sks> front view eye-level shot close-up" + WHITE_BG,
-    "face_right": "<sks> right side view eye-level shot close-up" + WHITE_BG,
+    "face_right": ("<sks> right side view eye-level shot close-up" + WHITE_BG
+                   + ", the character faces the right edge of the image"),
 }
+MIRROR_VIEWS = ("right",)
 FACE_VIEWS = ("face_front", "face_right")
+# 横向きで、キャラの顔が画像のどちらを向くのが正しいか（右側が見えるなら、顔は画像の右を向く）
+FACING = {"right": "right", "left": "left", "face_right": "right"}
 DISTANCES = ("medium shot", "wide shot")
 
 
@@ -121,14 +134,33 @@ def view_prompt(view, distance="medium shot"):
         p = p.replace("medium shot", distance)
     return p
 
+# 素体の指示文。「服を脱がせる」指示は裸の人体になるので使わない（2026-12 のテスト）。
+# 必ず「別の服に着せ替える」か「人物を人台に置き換える」形で書く。
 BASEBODY_PROMPTS = {
-    "mannequin": ("Remove the clothes and turn the character into a smooth, featureless mannequin-like base body "
-                  "for 3D modeling. Keep the same head, face, hairstyle, body proportions and A-pose. "
-                  "Smooth doll-like surfaces with no nipples and no genitals. Plain white background, full body."),
-    "mannequin_shorthair": ("Remove the clothes and turn the character into a smooth, featureless mannequin-like base "
-                            "body for 3D modeling. Keep the same face, with short cropped hair, body proportions and "
-                            "A-pose. Smooth doll-like surfaces with no nipples and no genitals. Plain white background, "
-                            "full body."),
-    "swimsuit": ("Replace the outfit with a plain light-gray, tight-fitting one-piece swimsuit. Keep the same face, "
-                 "hairstyle, body proportions and A-pose. Plain white background, full body."),
+    "plain_clothes": ("Replace the outfit with a plain light-gray short-sleeved T-shirt and plain gray knee-length "
+                      "shorts, regular loose fit, opaque fabric, not skin-tight, and plain flat shoes without logos. "
+                      "Keep the same face, hairstyle, height, limb proportions and A-pose. "
+                      "Plain white background, full body."),
+    "mannequin": ("Replace the person with a plain store-display mannequin made of matte light-gray hard plastic. "
+                  "Blank egg-shaped head with no face and no hair. Sexless abstract torso: a simple smooth block "
+                  "with a flat chest, like a wooden artist's posing doll, visible joint seams, no anatomical detail. "
+                  "Keep only the overall height, head size, limb proportions and A-pose. Flat, evenly lit, pure white "
+                  "background with no shadow, no floor and no gradient, full body."),
+    "swimsuit": ("Replace the outfit with a plain light-gray athletic competition one-piece swimsuit, opaque, "
+                 "undecorated, full coverage. Keep the same face, hairstyle, body proportions and A-pose. "
+                 "Plain white background, full body."),
 }
+BASEBODY_REV = 3  # 指示文かチェックを変えたら上げる。古い版の候補は選べなくなる
+BASEBODY_ADULT_ONLY = ("swimsuit",)  # 仕様に18歳以上の年齢の記録が必要
+BASEBODY_FINAL_ONLY = ("mannequin",)  # ネガティブが効く通常設定だけで作る
+
+_BASEBODY_NEGATIVE = {
+    "plain_clothes": "nude, naked, underwear, swimsuit, skin-tight clothes, see-through",
+    "mannequin": "skin, realistic skin, face, hair, nude, naked, breasts, nipples, genitals, navel, "
+                 "gray background, gradient background, shadow, floor",
+    "swimsuit": "nude, naked, underwear, bikini, see-through",
+}
+
+
+def basebody_negative(variant):
+    return QWEN_NEGATIVE + ", " + _BASEBODY_NEGATIVE[variant]

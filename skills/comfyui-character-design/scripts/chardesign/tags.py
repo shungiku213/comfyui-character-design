@@ -1,4 +1,5 @@
 """Danbooruタグ（カンマ区切り）の操作。"""
+import re
 
 LEAD_TAGS = {"1girl", "1boy", "2girls", "2boys", "1other", "solo", "safe", "sensitive"}
 QUALITY_TAGS = ["masterpiece", "high score", "great score", "absurdres"]
@@ -48,3 +49,20 @@ def strip_frame(prompt, extra_drop=()):
     frame = set(LEAD_TAGS) | {bare(t) for t in QUALITY_TAGS + BACKGROUND_TAGS} | {"newest"}
     frame |= {bare(t) for t in extra_drop}
     return [t for t in split(prompt) if bare(t) not in frame]
+
+
+_COLOR = (r"(?:(?:light|dark|pale) )?(?:red|blue|green|yellow|orange|pink|purple|black|white|gray|grey|silver|gold|"
+          r"golden|brown|blonde|beige|navy|aqua|teal)")
+_HAIR = re.compile(rf"({_COLOR}) hair")
+_HAIR_ACCESSORY = re.compile(rf"({_COLOR}) (?:hair (?:tie|ribbon|bow|band|clip|ornament|flower)|"
+                             r"scrunchie|hairband|hairclip|hairpin|headband)s?")
+
+
+def bleeding_hair_accessories(prompt):
+    """髪と違う色がついた髪の小物のタグ。小物の色は髪ににじみやすい（2026-12 のテスト）。"""
+    items = split(prompt)
+    hair = {m.group(1) for m in (_HAIR.fullmatch(bare(t)) for t in items) if m}
+    if not hair:
+        return []
+    hits = ((t, _HAIR_ACCESSORY.fullmatch(bare(t))) for t in items)
+    return [t for t, m in hits if m and m.group(1) not in hair]

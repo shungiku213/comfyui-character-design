@@ -10,11 +10,16 @@
 |---|---|
 | 右横 | `<sks> right side view eye-level shot medium shot, plain white background` |
 | 背面 | `<sks> back view eye-level shot medium shot, plain white background` |
-| 左横 | `<sks> left side view eye-level shot medium shot, plain white background` |
+| 左横 | `<sks> right side view eye-level shot medium shot, plain white background` |
 | 顔・正面 | `<sks> front view eye-level shot close-up, plain white background` |
 | 顔・右横 | `<sks> right side view eye-level shot close-up, plain white background` |
 
-- `right side view` は**キャラの右側**が見える向き（キャラは画像の左を向く）。
+- **横向きには癖がある。** 高速設定では、「right side view」と書くと必ず画像の左を向いた絵（キャラの**左側**）になる（2キャラで12枚中12枚、2026-12-22）。向きを文で足しても安定しなかった（右横は最もよい文でも9枚中8枚、左横は3枚中1枚で、つま先だけ逆を向くこともあった）。そこで、この癖をそのまま使う。
+  - 左横: 上の「右横」と同じ指示文で、そのまま作る。
+  - 右横: 左右を反転した正面像から同じ指示文で作り、できた画像を反転して戻す（`graphs.MIRROR_VIEWS`）。小物の左右も正しくなる。
+  - 顔・右横: 反転だと斜め向きになったので、末尾に `, the character faces the right edge of the image` を足して作る（3枚中3枚が真横）。
+- 正しい向きは、右横と顔・右横が画像の右、左横が画像の左。通常設定の仕上げでは逆になることがあるので（2026-12-20）、`pick` で実際の向き（`--facing`）を受け取る。
+- **ロゴは指示文では消せない。** 「ロゴ・文字のない無地の服と靴」と足しても、正面像の靴のマークが9枚中9枚に残った。正面像を選ぶときに防ぐ。
 - **`plain white background` を外すと背景（街並み・石畳など）が描かれる**（2026-12-20 の試行で、外したら4枚すべてに背景が入った）。
 - 距離は `wide shot` より `medium shot` がよい。`wide shot` は向きごとにキャラの大きさがばらつき、`medium shot` でも全身が入った（ユーザーの試行）。
 - `close-up` は顔だけでなく胸元くらいまで入る。
@@ -27,7 +32,7 @@
 | Lightning LoRA | 使う | 使わない |
 | ステップ / CFG | 4 / 1 | 40 / 4 |
 | 1枚の時間（実測） | 約21秒（最初の1枚はモデル読み込みで約40秒） | **約300秒** |
-| ネガティブ | 効かない（CFG 1） | `scenery, background, landscape, outdoors` |
+| ネガティブ | 効かない（CFG 1） | 背景（`scenery` など）とロゴ（`logo` など） |
 
 アングルLoRAの強さ 0.9、ModelSamplingAuraFlow の shift 3.1、CFGNorm 1.0、サンプラー euler / simple。
 通常設定は時間がかかるので、高速で向きと構図を選んでから、選んだものだけ仕上げる。
@@ -39,6 +44,9 @@
 
 ## 素体の指示文
 アングルLoRAは外して使う（向きは変えないため）。
-- マネキン: 服を外し、凹凸のない滑らかなマネキン状にする。性的な部位を描かせずに体のシルエットを取り出す。
-- 水着: 無地の明るいグレーのワンピース水着に置き換える。体の線がはっきり出て、TRELLIS で形が安定しやすい。
+- **「服を脱がせる」指示は使わない。** 顔・髪・体型を保ったまま脱がせる指示にしたら、「マネキン」「細部なし」と書いても3枚とも裸の人体になった（2026-12-20）。
+- 無地の服（`plain_clothes`）: Tシャツと膝丈のショートパンツに着せ替える。密着させない。
+- マネキン（`mannequin`）: 人物を、顔も髪もない灰色の樹脂の人台に**置き換える**。保つのは身長・手足の比率・Aポーズだけ。ネガティブは高速設定（CFG 1）では効かないので、通常設定だけで作る。
+- 水着（`swimsuit`）: 無地の競技用ワンピース水着に着せ替える。成人の記録があるキャラだけ。
+- 指示文かチェックを変えたら `graphs.BASEBODY_REV` を上げる（古い候補を選べなくするため）。
 - 服に隠れていた体の線はAIの推測。最終的な形は Blender で整える。

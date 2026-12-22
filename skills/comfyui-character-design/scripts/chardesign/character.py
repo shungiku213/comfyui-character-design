@@ -2,6 +2,7 @@
 
 <out_root>/<id>/
   character.json
+  character-settings.json   （利用者が書く仕様。spec --init で雛形を作る）
   01_explore/  02_front/  03_turnaround/  04_export/
   basebody/front/  basebody/turnaround/  basebody/export/   （追加の工程。必要なときだけ）
 各工程のフォルダには manifest.jsonl（生成した候補の記録）を置く。
@@ -20,6 +21,11 @@ STEP_DIRS = {
     "basebody-turnaround": "basebody/turnaround",
     "basebody-export": "basebody/export",
 }
+
+SETTINGS_FILE = "character-settings.json"
+SETTINGS_TEMPLATE = {"lead": "1girl, solo", "palette": "", "base": "", "back": "", "asym": "なし",
+                     "age": None, "colors": 4}
+ADULT_AGE = 18
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
 
@@ -61,6 +67,46 @@ class Character:
 
     def save(self):
         self.path.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # --- 利用者が書く設定ファイル ---
+    @property
+    def settings_path(self):
+        return self.dir / SETTINGS_FILE
+
+    def init_settings(self):
+        if self.settings_path.exists():
+            raise StepError(f"{self.settings_path} はすでにあります（上書きしません）")
+        self.settings_path.write_text(json.dumps(SETTINGS_TEMPLATE, ensure_ascii=False, indent=2) + "\n",
+                                      encoding="utf-8")
+        return self.settings_path
+
+    def load_settings(self):
+        """設定ファイルを読む。なければ空。書き間違いに気づけるよう、知らないキーはエラーにする。"""
+        if not self.settings_path.exists():
+            return {}
+        try:
+            data = json.loads(self.settings_path.read_text(encoding="utf-8-sig"))
+        except ValueError as e:
+            raise StepError(f"{self.settings_path} を JSON として読めません: {e}")
+        if not isinstance(data, dict):
+            raise StepError(f"{self.settings_path} は {{...}} の形で書いてください")
+        unknown = [k for k in data if k not in SETTINGS_TEMPLATE]
+        if unknown:
+            raise StepError(f"{SETTINGS_FILE} に不明なキーがあります: {unknown}。使えるもの: {list(SETTINGS_TEMPLATE)}")
+        for k in ("lead", "palette", "base", "back", "asym"):
+            if data.get(k) is not None and not isinstance(data[k], str):
+                raise StepError(f"{SETTINGS_FILE} の {k} は文字列で書いてください")
+        for k in ("age", "colors"):
+            v = data.get(k)
+            if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
+                raise StepError(f"{SETTINGS_FILE} の {k} は整数で書いてください（未設定は null）")
+        return data
+
+    def recorded_adult(self):
+        """仕様に成人の年齢が記録されていて、設定や見た目との食い違いの記録がないか。"""
+        spec = self.get("spec") or {}
+        age = spec.get("age")
+        return isinstance(age, int) and age >= ADULT_AGE and not spec.get("age_conflict")
 
     # --- フォルダと manifest ---
     def step_dir(self, step, create=True):
@@ -143,6 +189,11 @@ class Character:
     def required_views(self):
         return ["right", "back"] + (["left"] if self.asymmetric() else [])
 
+    def missing_faces(self):
+        """まだ選んでいない顔の向き（顔は任意）。"""
+        views = (self.get("turnaround") or {}).get("views", {})
+        return [v for v in ("face_front", "face_right") if v not in views]
+
     def status(self):
         """各工程の状態と、次にすべきこと。"""
         s = self.steps
@@ -156,6 +207,8 @@ class Character:
             nxt = "横・背面（/char-turnaround）を作って選ぶ"
         elif not s.get("export"):
             nxt = "書き出し（/char-export）"
+            if self.missing_faces():
+                nxt += f"。顔（任意）はまだ選んでいない: {', '.join(self.missing_faces())}"
         else:
             nxt = "完了。必要なら素体（/char-basebody）"
         return {"id": self.id, "dir": str(self.dir), "brief": self.data.get("brief"),
