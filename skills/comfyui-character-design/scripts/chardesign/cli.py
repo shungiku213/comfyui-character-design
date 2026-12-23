@@ -344,15 +344,15 @@ def cmd_turnaround(a, cfg):
         print(f"[next] 確認して、良いものを --finalize で通常設定に仕上げ、pick {a.id} {step} <ファイル> で選ぶ")
 
 
-# --- 素体（モデリング用資料。指示文は利用者が定義するバリアント） ---
+# --- 追加工程（モデリング用資料） ---
 def require_adult(ch):
-    """素体工程の前提。設定ファイルの adult の値だけで決める。"""
+    """設定ファイルの値だけで決める。"""
     if not ch.adult_declared():
-        raise StepError(f"素体工程は、{SETTINGS_FILE} に adult: true と書かれたキャラでだけ実行できます")
+        raise StepError(f"この工程は、{SETTINGS_FILE} に adult: true と書かれたキャラでだけ実行できます")
 
 
 def require_basebody(ch, rec, label):
-    """素体の後続工程の前提（adult の宣言）を確認する。元画像の一致は呼び出し側で確かめる。"""
+    """後続工程の前提を確認する。元画像の一致は呼び出し側で確かめる。"""
     require_adult(ch)
 
 
@@ -363,11 +363,10 @@ def require_basebody_front(ch):
 
 
 def resolve_variant(variants, name):
-    """使うバリアントを決める。指定がなく、テンプレートに1つだけならそれを使う。"""
+    """使うバリアントを決める。指定がなく、1つだけならそれを使う。"""
     if name:
         if name not in variants:
-            raise StepError(f"バリアント {name} はテンプレートにありません。使えるもの: {list(variants)}"
-                            f"（{config.prompts_path()}）")
+            raise StepError(f"バリアント {name} は使えるものにありません。使えるもの: {list(variants)}")
         return name
     if len(variants) == 1:
         return next(iter(variants))
@@ -378,7 +377,7 @@ def variant_negative(name):
     """バリアントのネガティブ（既定のQwenネガティブに追加する）。"""
     v = config.load_basebody_variants().get(name)
     if v is None:
-        raise StepError(f"バリアント {name} はテンプレートにありません（{config.prompts_path()}）")
+        raise StepError(f"バリアント {name} は使えるものにありません")
     return graphs.QWEN_NEGATIVE + (", " + v["negative"] if v.get("negative") else "")
 
 
@@ -388,12 +387,16 @@ def cmd_basebody(a, cfg):
     require_adult(ch)
     jobs = []  # (variant, seed, mode, 比べる高速版, prompt, negative)
     if a.finalize:
+        variants = config.load_basebody_variants()
         for f in a.finalize:
             r = ch.find_record("basebody-front", f)
             if r["source"] != front["file"]:
                 raise StepError(f"{r['file']} は今の正面像から作ったものではありません")
-            jobs.append((r["variant"], r["seed"], "final", r["file"], r["prompt"],
-                         r.get("negative") or graphs.QWEN_NEGATIVE))
+            v = variants.get(r["variant"])
+            if v is None:
+                raise StepError(f"バリアント {r['variant']} は使えるものにありません")
+            negative = graphs.QWEN_NEGATIVE + (", " + v["negative"] if v.get("negative") else "")
+            jobs.append((r["variant"], r["seed"], "final", r["file"], v["prompt"], negative))
     else:
         variants = config.load_basebody_variants()
         name = resolve_variant(variants, a.variant)
@@ -411,7 +414,7 @@ def cmd_basebody(a, cfg):
                              negative=negative)
         imgs, sec = server.run(g)
         path = save_candidate(ch, "basebody-front", f"{variant}_{s}" + ("_fast" if mode == "fast" else ""), imgs[0], {
-            "variant": variant, "seed": s, "mode": mode, "prompt": prompt, "negative": negative,
+            "variant": variant, "seed": s, "mode": mode,
             "source": front["file"], "seconds": sec}, ref=ref)
         saved.append(path.name)
     print(f"[candidates] {', '.join(saved)}")
@@ -426,7 +429,7 @@ SIDE_NAMES = {"right": "右横", "left": "左横", "face_right": "顔・右横"}
 def resolve_facing(ch, step, view, facing):
     """横向きの候補を、実際に描かれた向きに合わせて登録する。(登録する向き, 左右反転するか) を返す。
     Qwen は指示と逆の側を描くことがあるので、実際の向き（--facing）を必ず受け取る。
-    素体工程では向きはユーザーの申告を受け取り、伝達するだけにする。"""
+    追加工程では向きはユーザーの申告を受け取り、伝達するだけにする。"""
     want = graphs.FACING.get(view)
     if not want:
         return view, False
@@ -462,7 +465,9 @@ def cmd_pick(a, cfg):
         raise StepError(f"{rel} がありません")
     if r.get("check", {}).get("issues"):
         print(f"[warn] 自動チェックの指摘: {' / '.join(r['check']['issues'])}")
-    keep = {k: r.get(k) for k in ("seed", "prompt", "negative", "mode", "view", "variant", "source") if r.get(k) is not None}
+    keys = ("seed", "mode", "view", "variant", "source") if step.startswith("basebody") else \
+        ("seed", "prompt", "negative", "mode", "view", "variant", "source")
+    keep = {k: r.get(k) for k in keys if r.get(k) is not None}
     if step in ("explore", "front", "basebody-front"):
         if step == "front":
             spec = ch.require("spec", "先に仕様を決めてください")
@@ -629,12 +634,12 @@ def build_parser():
     p.add_argument("--finalize", nargs="+", help="高速で作った候補を、同じ向き・シード・距離で通常設定に仕上げる")
     p.set_defaults(fn=cmd_turnaround)
 
-    p = sp.add_parser("basebody", help="素体の正面（メインPC、追加の工程）")
+    p = sp.add_parser("basebody", help="モデリング用資料の正面（メインPC、追加の工程）")
     p.add_argument("id")
-    p.add_argument("--variant", help="指示文テンプレートのバリアント名（テンプレートに1つだけなら省略可）")
-    p.add_argument("--count", type=int, help="候補の枚数（既定はテンプレートの count、なければ3枚）")
+    p.add_argument("--variant", help="バリアント名（指定がなければスクリプトが決める）")
+    p.add_argument("--count", type=int, help="候補の枚数（指定がなければ既定値）")
     p.add_argument("--seed", type=int, default=-1)
-    p.add_argument("--mode", choices=["fast", "final"], help="既定はテンプレートの mode、なければ fast")
+    p.add_argument("--mode", choices=["fast", "final"], help="設定（指定がなければ既定値）")
     p.add_argument("--finalize", nargs="+")
     p.set_defaults(fn=cmd_basebody)
 
@@ -643,7 +648,7 @@ def build_parser():
     p.add_argument("step", choices=["explore", "front", "turnaround", "basebody-front", "basebody-turnaround"])
     p.add_argument("file")
     p.add_argument("--facing", choices=["left", "right"],
-                   help="横向きの候補で、顔が画像のどちらを向いているか（横向きでは必須。素体ではユーザーの申告）")
+                   help="横向きの候補で、顔が画像のどちらを向いているか（横向きでは必須。追加工程ではユーザーの申告）")
     p.set_defaults(fn=cmd_pick)
 
     p = sp.add_parser("export", help="位置合わせ・三面図・色見本")

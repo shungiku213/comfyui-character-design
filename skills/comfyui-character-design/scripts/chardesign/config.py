@@ -3,7 +3,7 @@
 場所: ~/.config/comfyui-character-design/config.json
 環境変数 CHARDESIGN_CONFIG で別の場所を指定できる（テスト用）。
 
-素体工程の指示文テンプレートは prompts.local.json（利用者が書く。リポジトリには入れない）。
+追加工程のローカル設定は prompts.local.json（利用者が書く。リポジトリには入れない）。
 環境変数 CHARDESIGN_PROMPTS で別の場所を指定できる（テスト用）。
 """
 import copy
@@ -103,17 +103,17 @@ def prompts_path():
 
 def _prompts_guide(p):
     return (f"{p} に、利用者が定義するバリアントを書いてください。形式は "
-            '{"basebody": {"<名前>": {"prompt": "<指示文>", "negative": "<任意>", '
+            '{"basebody": {"<名前>": {"prompt": "<文面>", "negative": "<任意>", '
             '"mode": "fast か final（任意）", "count": 3}}} です。prompt だけが必須です。')
 
 
 def load_basebody_variants():
-    """指示文テンプレートのバリアント一覧を読む。なければ空の雛形を作って案内し、止まる。"""
+    """ローカル設定のバリアント一覧を読む。なければ空の雛形を作って案内し、止まる。"""
     p = prompts_path()
     if not p.exists():
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(PROMPTS_TEMPLATE, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        raise ValueError(f"指示文テンプレートの雛形を作りました。{_prompts_guide(p)}")
+        raise ValueError(f"ローカル設定の雛形を作りました。{_prompts_guide(p)}")
     try:
         data = json.loads(p.read_text(encoding="utf-8-sig"))
     except ValueError as e:
@@ -127,7 +127,7 @@ def load_basebody_variants():
         if not isinstance(v, dict) or set(v) - set(VARIANT_KEYS):
             raise ValueError(f"{p} のバリアント {name} は {list(VARIANT_KEYS)} のキーで書いてください")
         if not isinstance(v.get("prompt"), str) or not v["prompt"].strip():
-            raise ValueError(f"{p} のバリアント {name} に prompt（指示文）を書いてください")
+            raise ValueError(f"{p} のバリアント {name} に prompt を書いてください")
         if v.get("negative") is not None and not isinstance(v["negative"], str):
             raise ValueError(f"{p} のバリアント {name} の negative は文字列で書いてください")
         if v.get("mode") is not None and v["mode"] not in ("fast", "final"):

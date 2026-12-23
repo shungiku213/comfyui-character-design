@@ -1,5 +1,5 @@
 {
   "name": "comfyui-character-design",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "オリジナルキャラの原案をAnimagine XL 4.0（サブPCのComfyUI）で出し、Aポーズの正面像を確定してから、Qwen-Image-Edit-2511（メインPCのComfyUI）で横・背面・顔を作り、位置をそろえた三面図と色見本を書き出す。モデリング用資料の三面図も追加で作れる。"
 }

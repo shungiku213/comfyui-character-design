@@ -1,0 +1,360 @@
+diff --git a/.claude-plugin/plugin.json b/.claude-plugin/plugin.json
+--- a/.claude-plugin/plugin.json
++++ b/.claude-plugin/plugin.json
+@@ -1,5 +1,5 @@
+ {
+   "name": "comfyui-character-design",
+-  "version": "2.2.0",
++  "version": "2.2.1",
+   "description": "オリジナルキャラの原案をAnimagine XL 4.0（サブPCのComfyUI）で出し、Aポーズの正面像を確定してから、Qwen-Image-Edit-2511（メインPCのComfyUI）で横・背面・顔を作り、位置をそろえた三面図と色見本を書き出す。モデリング用資料の三面図も追加で作れる。"
+ }
+diff --git a/commands/char-basebody.md b/commands/char-basebody.md
+--- a/commands/char-basebody.md
++++ b/commands/char-basebody.md
+@@ -1,7 +1,7 @@
+ ---
+-description: 確定した正面像から素体（モデリング用資料）の正面を作る（追加の工程）
++description: 確定した正面像からモデリング用資料の正面を作る（追加の工程）
+ argument-hint: <キャラID> [バリアント名]
+ ---
+ 
+-comfyui-character-design スキルを読み、「追加: 素体」の手順で進めてください。
++comfyui-character-design スキルを読み、「追加: モデリング用資料」の手順で進めてください。
+ 
+@@ -8,7 +8,7 @@
+ 対象: $ARGUMENTS（キャラIDがなければ `list` で一覧を出して聞く）
+ 
+ - 通常の三面図とは別の、追加の工程です。正面像が確定していれば、三面図が終わっていなくても作れます。
+-- バリアントは、指示文テンプレート（`~/.config/comfyui-character-design/prompts.local.json`）でユーザーが定義するものです。指定がなく、テンプレートに1つだけならそれを使います。
+-- この工程では候補の画像を読まないでください。コマンドを実行し、出力された候補ファイル名の一覧と注記をそのままユーザーに伝えて、選択を待ってください。
+-- スクリプトが止まったら、出力された理由をそのまま伝えてください。
+-- 素体の正面を確定したら、横・背面は `/char-turnaround <id> --target basebody`、書き出しは `/char-export <id> --target basebody` で続けられることを伝える。
++- ユーザーがバリアント名を指定したときだけ `--variant <名前>` を付けます。指定がなければ付けません。
++- ローカル設定ファイルと候補の画像は開かないでください。コマンドを実行し、出力された候補ファイル名の一覧と注記をそのままユーザーに伝えて、選択を待ってください。
++- スクリプトが止まったら、出力された理由をそのまま伝えて終わってください。ファイルを調べて直そうとしないでください。
++- 正面を確定したら、横・背面は `/char-turnaround <id> --target basebody`、書き出しは `/char-export <id> --target basebody` で続けられることを伝える。
+diff --git a/commands/char-spec.md b/commands/char-spec.md
+--- a/commands/char-spec.md
++++ b/commands/char-spec.md
+@@ -9,4 +9,4 @@
+ 
+ - まず `status` で原案が選ばれていることを確かめる。
+-- キャラのフォルダに `character-settings.json` があれば、その内容をもとにする。
+-- 配色タグ・ベースタグ・背面・左右非対称の要素の案を示し、ユーザーの確認を得てから `spec` で記録する。`character-settings.json` の中身はユーザーが書くもので、内容の判定はしない。
++- キャラのフォルダに `character-settings.json` があれば、その読み取りは `spec` コマンドに任せる。
++- 配色タグ・ベースタグ・背面・左右非対称の要素の案を示し、ユーザーの確認を得てから `spec` で記録する。`character-settings.json` はユーザーが書くものです。
+diff --git a/commands/char-turnaround.md b/commands/char-turnaround.md
+--- a/commands/char-turnaround.md
++++ b/commands/char-turnaround.md
+@@ -9,4 +9,4 @@
+ 
+-- まず `status` で正面像（素体なら素体の正面）が確定していることを、`check --server main --start` でメインPCを確かめる。
++- まず `status` で正面像（追加工程ではその正面）が確定していることを、`check --server main --start` でメインPCを確かめる。
+ - 高速設定で候補を出し、向きごとに良いものを選んでユーザーに見せる。仕上げ（1枚約5分）はユーザーが選んだものだけ、バックグラウンドで行う。
+ - `--target basebody` のときは候補の画像を読まない。候補ファイル名の一覧と注記をそのまま伝え、ユーザーの選択と向きの申告（`--facing`）を受け取って伝達するだけにする。
+diff --git a/skills/comfyui-character-design/SKILL.md b/skills/comfyui-character-design/SKILL.md
+--- a/skills/comfyui-character-design/SKILL.md
++++ b/skills/comfyui-character-design/SKILL.md
+@@ -1,6 +1,6 @@
+ ---
+ name: comfyui-character-design
+-description: オリジナルキャラの原案を Animagine XL 4.0（サブPCのComfyUI）で出し、Aポーズの正面像を確定してから、Qwen-Image-Edit-2511（メインPCのComfyUI）で横・背面・顔を作り、位置をそろえた三面図と色見本を書き出す。素体（モデリング用資料）の三面図も追加で作れる。キャラ案出し、キャラデザイン、正面像、三面図、素体、VRoid用の資料作りを頼まれたときに使う。
++description: オリジナルキャラの原案を Animagine XL 4.0（サブPCのComfyUI）で出し、Aポーズの正面像を確定してから、Qwen-Image-Edit-2511（メインPCのComfyUI）で横・背面・顔を作り、位置をそろえた三面図と色見本を書き出す。モデリング用資料の三面図も追加で作れる。キャラ案出し、キャラデザイン、正面像、三面図、VRoid用の資料作りを頼まれたときに使う。
+ ---
+ 
+ # ComfyUI キャラクターデザイン
+@@ -40,6 +40,6 @@
+ ## 守ること
+ - 既存のキャラクター名・作品名をタグに入れない。既存キャラにそっくりなデザインを狙わない（3Dモデルを販売する予定がある）。ユーザーが既存キャラ名を出したら、雰囲気の要素（髪型・配色・服の系統）に分けたタグに置き換え、そうしたことを伝える。
+ - レーティングは `safe`（スクリプトが強制する）。背景は白（スクリプトが白背景のタグ・指示を足す）。
+-- 画像を評価するときは必ず Read で実際に見る。スクリプトの自動チェック（`⚠`）は見切れ・背景の機械的な判定なので、それだけで合否を決めない。ただし素体工程は例外で、候補の画像は読まない（「追加: 素体」を参照）。
++- 画像を評価するときは必ず Read で実際に見る。スクリプトの自動チェック（`⚠`）は見切れ・背景の機械的な判定なので、それだけで合否を決めない。ただし追加工程（`/char-basebody`）の候補は読まない（「追加: モデリング用資料」を参照）。
+ - 靴・服・小物に、ロゴや文字、既存ブランドに似たマークがあるものは選ばない（販売時の商標リスク）。
+ - 生成物はメインPCの `out_root` にだけ残る（ComfyUI 側は PreviewImage の一時ファイル）。アップロードした元画像は各PCの `ComfyUI/input/claude/` に残るので、たまったら消すようユーザーに伝える。
+@@ -74,11 +74,10 @@
+    - **ベースタグ**: 色以外のキャラ固有のタグ（髪型・服の形・小物）。表情・ポーズ・向き・背景のタグは入れない（スクリプトも除く）。
+    - **背面**: 後ろ髪や服の背中側の形（例: ポニーテールが背中の中ほどまで、背中に交差したベルト）。原案で見えない部分は提案して決めてもらう。
+    - **左右非対称の要素**: 片側だけの髪飾り・ポケットなどが**キャラ自身の**どちらの側か。なければ「なし」。
+-   - **`adult`**: 素体工程を使うキャラでは、ユーザーが `character-settings.json` に `adult: true` と書く。Claude が推測で埋めたり、内容を判定したりしない。
+ 2. ユーザーが確認したら記録する:
+    ```
+    spec <id> --palette "<配色タグ>" --base "<ベースタグ>" --back "<背面>" --asym "left: hair clip; right: pocket"
+    ```
+-   ユーザーが自分で書く場合は、`spec <id> --init` でキャラのフォルダに `character-settings.json` の雛形を作る。書き終わったら `spec <id>` で記録する（コマンドの指定があればそちらが優先）。設定ファイルの中身の判定はしない。形式の誤りはスクリプトがエラーで出すので、その文をそのまま伝える。
++   ユーザーが自分で書く場合は、`spec <id> --init` でキャラのフォルダに `character-settings.json` の雛形を作る。書き終わったら `spec <id>` で記録する（コマンドの指定があればそちらが優先）。設定ファイルは開かない。形式の誤りはスクリプトがエラーで出すので、その文をそのまま伝える。
+    記録し直すと、正面像より後の確定は取り消される。
+    非対称の要素があると、横は右と左の両方が必要になる。
+@@ -122,18 +122,18 @@
+ 身長は正面像に合わせてそろえるので、横や背面で頭身が変わっている（脚が短いなど）と線がずれる。その場合はその向きを作り直す。
+ 
+-## 追加: 素体（`/char-basebody`）
+-TRELLIS.2 や Blender で体から作るときだけ。VRoid だけなら不要。モデリング用資料として、確定した正面像から素体の三面図を作る追加の工程。
++## 追加: モデリング用資料（`/char-basebody`）
++TRELLIS.2 や Blender で体から作るときだけ。VRoid だけなら不要。モデリング用資料として、確定した正面像から三面図を作る追加の工程。
+ 
+-この工程では **Claude はコマンドを実行し、出力テキスト（候補ファイル名の一覧・注記・成否）を伝えるだけ**にする。候補の画像は Read で読まない。設定ファイルや指示文テンプレートの中身も判定しない。候補の選択と確認はユーザーが手動で行う。
++この工程では **Claude はコマンドを実行し、出力テキスト（候補ファイル名の一覧・注記・成否）を伝えるだけ**にする。ローカル設定ファイルと候補の画像は開かない。候補の選択と確認はユーザーが手動で行う。
+ 
+-- 指示文は、ユーザーが定義するバリアントとして `~/.config/comfyui-character-design/prompts.local.json` に置く（形式は `references/qwen-edit.md` の「素体の指示文テンプレート」）。プラグイン側に指示文の文面はない。
+-- 前提は、キャラの `character-settings.json` に `adult: true` と書かれていること。書かれていなければスクリプトが止まるので、理由をそのまま伝える。
++- ユーザーがバリアント名を指定したときだけ `--variant <名前>` を付ける。指定がなければ付けない。
++- スクリプトが止まったら、理由をそのまま伝えて終わる。ファイルを調べて直そうとしない。
+ - 機械チェック（余白・背景など）は候補一覧への注記として出るだけ。候補が除外されることはない。
+ 
+-1. `basebody <id> [--variant <バリアント名>]`。バリアントの指定がなく、テンプレートに1つだけならそれが使われる。テンプレートがなければ空の雛形が作られ、置き場所と書き方が出力されるので、そのまま伝えて止まる。
++1. `basebody <id> [--variant <バリアント名>]` を実行する。
+ 2. 出力された候補ファイル名の一覧と注記をそのままユーザーに伝え、選択を待つ。高速設定の候補は、ユーザーが選んだものを `basebody <id> --finalize <file>` で仕上げ、`pick <id> basebody-front <file>` で確定する。
+ 3. `turnaround <id> --target basebody`（右横・背面のみ。顔は作らない）→ 候補一覧を伝える → ユーザーが選んだものを仕上げ → `pick <id> basebody-turnaround <file> --facing <left|right>`。向き（`--facing`）はユーザーの申告を受け取って伝達するだけにする。
+ 4. `export <id> --target basebody` で `basebody/export/` に書き出す。出力フォルダとファイル一覧を伝える。`overlay_clothed.png`（着衣の正面像と重ねた画像）の確認はユーザーが行う。
+ 
+ ## うまくいかないとき
+ - 接続できない: エラーの確認項目を伝える。サブPCは `--listen` 付きで起動しているか、IPが変わっていないか。
+diff --git a/skills/comfyui-character-design/references/qwen-edit.md b/skills/comfyui-character-design/references/qwen-edit.md
+--- a/skills/comfyui-character-design/references/qwen-edit.md
++++ b/skills/comfyui-character-design/references/qwen-edit.md
+@@ -42,9 +42,9 @@
+ - 正面像の条件（全身・真正面・Aポーズ・白背景・腕や髪が胴体に重ならない・なびく髪や服が少ない）が整っているほど、横と背面がきれいに出る。
+ - 向きごとに身長が少し変わるのは、書き出し（export）で正面像の身長にそろえる。頭身そのものが変わっていたら作り直す。
+ 
+-## 素体の指示文テンプレート
++## ローカル設定（利用者用）
+ アングルLoRAは外して使う（向きは変えないため）。
+ 
+-素体工程の指示文はプラグイン側に置かず、ユーザーが定義するバリアントとしてローカル設定に書く。
++追加工程の指示文はプラグイン側に置かず、利用者が定義するバリアントとしてローカル設定に書く。キャラの `character-settings.json` に `adult: true` と書かれていることも前提になる。
+ 
+ - 置き場所: `~/.config/comfyui-character-design/prompts.local.json`（環境変数 `CHARDESIGN_PROMPTS` で変更可）
+@@ -64,5 +64,5 @@
+ - `prompt` だけが必須。未知のキーはエラーになる。
+ - ファイルがなければ、空の雛形（プレースホルダのみ）が作られ、置き場所と書き方が出力されて止まる。
+ - `--variant` の指定がなく、バリアントが1つだけならそれが使われる。複数あって指定がなければ一覧が出て止まる。
+-- 横・背面のネガティブにも、確定した素体正面のバリアントの `negative` が使われる。仕上げ（`--finalize`）では、候補の記録に残した指示文とネガティブをそのまま使う。
++- 横・背面のネガティブにも、確定した正面のバリアントの `negative` が使われる。仕上げ（`--finalize`）でも、同じバリアントの現在の指示文とネガティブを使う。候補の記録に指示文は残らない。
+ - 服に隠れていた体の線はAIの推測。最終的な形は Blender で整える。
+diff --git a/skills/comfyui-character-design/references/review-checklist.md b/skills/comfyui-character-design/references/review-checklist.md
+--- a/skills/comfyui-character-design/references/review-checklist.md
++++ b/skills/comfyui-character-design/references/review-checklist.md
+@@ -1,6 +1,6 @@
+ # 画像の確認の観点
+ 
+-画像は必ず Read で見る（素体工程を除く。素体の候補はユーザーが確認する）。スクリプトの自動チェック（`⚠` と manifest の `check`）は見切れと背景の機械的な判定、仕上げで左右や構図が変わっていないかだけ。
++画像は必ず Read で見る（追加工程を除く。その候補はユーザーが確認する）。スクリプトの自動チェック（`⚠` と manifest の `check`）は見切れと背景の機械的な判定、仕上げで左右や構図が変わっていないかだけ。
+ 
+ ## 原案（工程1）
+ - 条件に合っているか（指定した髪型・服の系統が出ているか）
+@@ -35,9 +35,9 @@
+ - `sheet_guides.png`: 頭頂・肩・腰・膝・足裏が、3枚で同じ線の近くにあるか
+ - `palette.png`: 色見本が配色タグと大きく違わないか（目安。影の色や、小さな部分の抜けは気にしない）
+ 
+-## 素体（ユーザーの目視観点）
+-素体の候補は Claude が読まず、ユーザーが確認する。観点の例:
++## 追加工程（ユーザーの目視観点）
++この工程の候補はユーザーが確認する。観点の例:
+ 
+ - 体型と頭身が着衣の正面像と合うか（`overlay_clothed.png` で頭・肩・腰・足の位置を見る）
+ - バリアントで意図した見た目になっているか
+ - 白背景で、頭と足が切れていないか
+diff --git a/skills/comfyui-character-design/scripts/chardesign/cli.py b/skills/comfyui-character-design/scripts/chardesign/cli.py
+--- a/skills/comfyui-character-design/scripts/chardesign/cli.py
++++ b/skills/comfyui-character-design/scripts/chardesign/cli.py
+@@ -347,10 +347,10 @@
+-# --- 素体（モデリング用資料。指示文は利用者が定義するバリアント） ---
++# --- 追加工程（モデリング用資料） ---
+ def require_adult(ch):
+-    """素体工程の前提。設定ファイルの adult の値だけで決める。"""
++    """設定ファイルの値だけで決める。"""
+     if not ch.adult_declared():
+-        raise StepError(f"素体工程は、{SETTINGS_FILE} に adult: true と書かれたキャラでだけ実行できます")
++        raise StepError(f"この工程は、{SETTINGS_FILE} に adult: true と書かれたキャラでだけ実行できます")
+ 
+ 
+ def require_basebody(ch, rec, label):
+-    """素体の後続工程の前提（adult の宣言）を確認する。元画像の一致は呼び出し側で確かめる。"""
++    """後続工程の前提を確認する。元画像の一致は呼び出し側で確かめる。"""
+     require_adult(ch)
+@@ -365,18 +365,17 @@
+ def resolve_variant(variants, name):
+-    """使うバリアントを決める。指定がなく、テンプレートに1つだけならそれを使う。"""
++    """使うバリアントを決める。指定がなく、1つだけならそれを使う。"""
+     if name:
+         if name not in variants:
+-            raise StepError(f"バリアント {name} はテンプレートにありません。使えるもの: {list(variants)}"
+-                            f"（{config.prompts_path()}）")
++            raise StepError(f"バリアント {name} は使えるものにありません。使えるもの: {list(variants)}")
+         return name
+     if len(variants) == 1:
+         return next(iter(variants))
+     raise StepError(f"--variant でバリアントを指定してください。使えるもの: {list(variants)}")
+ 
+ 
+ def variant_negative(name):
+     """バリアントのネガティブ（既定のQwenネガティブに追加する）。"""
+     v = config.load_basebody_variants().get(name)
+     if v is None:
+-        raise StepError(f"バリアント {name} はテンプレートにありません（{config.prompts_path()}）")
++        raise StepError(f"バリアント {name} は使えるものにありません")
+     return graphs.QWEN_NEGATIVE + (", " + v["negative"] if v.get("negative") else "")
+@@ -385,20 +385,24 @@
+ def cmd_basebody(a, cfg):
+     ch = Character.load(config.out_root(cfg), a.id)
+     front = ch.require("front", "先に正面像を確定してください")
+     require_adult(ch)
+     jobs = []  # (variant, seed, mode, 比べる高速版, prompt, negative)
+     if a.finalize:
++        variants = config.load_basebody_variants()
+         for f in a.finalize:
+             r = ch.find_record("basebody-front", f)
+             if r["source"] != front["file"]:
+                 raise StepError(f"{r['file']} は今の正面像から作ったものではありません")
+-            jobs.append((r["variant"], r["seed"], "final", r["file"], r["prompt"],
+-                         r.get("negative") or graphs.QWEN_NEGATIVE))
++            v = variants.get(r["variant"])
++            if v is None:
++                raise StepError(f"バリアント {r['variant']} は使えるものにありません")
++            negative = graphs.QWEN_NEGATIVE + (", " + v["negative"] if v.get("negative") else "")
++            jobs.append((r["variant"], r["seed"], "final", r["file"], v["prompt"], negative))
+     else:
+         variants = config.load_basebody_variants()
+         name = resolve_variant(variants, a.variant)
+         v = variants[name]
+         mode = a.mode or v.get("mode") or "fast"
+         count = a.count if a.count is not None else (v.get("count") or 3)
+         negative = graphs.QWEN_NEGATIVE + (", " + v["negative"] if v.get("negative") else "")
+         jobs = [(name, s, mode, None, v["prompt"], negative) for s in seeds(a.seed, count)]
+@@ -408,12 +408,12 @@
+     saved = []
+     for variant, s, mode, ref, prompt, negative in jobs:
+         g = graphs.qwen_edit(models=models, image=image, prompt=prompt, seed=s, mode=mode, angle=False,
+                              negative=negative)
+         imgs, sec = server.run(g)
+         path = save_candidate(ch, "basebody-front", f"{variant}_{s}" + ("_fast" if mode == "fast" else ""), imgs[0], {
+-            "variant": variant, "seed": s, "mode": mode, "prompt": prompt, "negative": negative,
++            "variant": variant, "seed": s, "mode": mode,
+             "source": front["file"], "seconds": sec}, ref=ref)
+         saved.append(path.name)
+     print(f"[candidates] {', '.join(saved)}")
+     print(f"[next] 候補の一覧をユーザーに伝え、選んだものを --finalize で仕上げるか、"
+           f"pick {a.id} basebody-front <ファイル> で確定する")
+@@ -425,7 +425,7 @@
+ 
+ def resolve_facing(ch, step, view, facing):
+     """横向きの候補を、実際に描かれた向きに合わせて登録する。(登録する向き, 左右反転するか) を返す。
+     Qwen は指示と逆の側を描くことがあるので、実際の向き（--facing）を必ず受け取る。
+-    素体工程では向きはユーザーの申告を受け取り、伝達するだけにする。"""
++    追加工程では向きはユーザーの申告を受け取り、伝達するだけにする。"""
+     want = graphs.FACING.get(view)
+     if not want:
+@@ -462,5 +462,7 @@
+         raise StepError(f"{rel} がありません")
+     if r.get("check", {}).get("issues"):
+         print(f"[warn] 自動チェックの指摘: {' / '.join(r['check']['issues'])}")
+-    keep = {k: r.get(k) for k in ("seed", "prompt", "negative", "mode", "view", "variant", "source") if r.get(k) is not None}
++    keys = ("seed", "mode", "view", "variant", "source") if step.startswith("basebody") else \
++        ("seed", "prompt", "negative", "mode", "view", "variant", "source")
++    keep = {k: r.get(k) for k in keys if r.get(k) is not None}
+     if step in ("explore", "front", "basebody-front"):
+@@ -631,9 +631,9 @@
+ 
+-    p = sp.add_parser("basebody", help="素体の正面（メインPC、追加の工程）")
++    p = sp.add_parser("basebody", help="モデリング用資料の正面（メインPC、追加の工程）")
+     p.add_argument("id")
+-    p.add_argument("--variant", help="指示文テンプレートのバリアント名（テンプレートに1つだけなら省略可）")
+-    p.add_argument("--count", type=int, help="候補の枚数（既定はテンプレートの count、なければ3枚）")
++    p.add_argument("--variant", help="バリアント名（指定がなければスクリプトが決める）")
++    p.add_argument("--count", type=int, help="候補の枚数（指定がなければ既定値）")
+     p.add_argument("--seed", type=int, default=-1)
+-    p.add_argument("--mode", choices=["fast", "final"], help="既定はテンプレートの mode、なければ fast")
++    p.add_argument("--mode", choices=["fast", "final"], help="設定（指定がなければ既定値）")
+     p.add_argument("--finalize", nargs="+")
+     p.set_defaults(fn=cmd_basebody)
+@@ -643,5 +643,5 @@
+     p.add_argument("step", choices=["explore", "front", "turnaround", "basebody-front", "basebody-turnaround"])
+     p.add_argument("file")
+     p.add_argument("--facing", choices=["left", "right"],
+-                   help="横向きの候補で、顔が画像のどちらを向いているか（横向きでは必須。素体ではユーザーの申告）")
++                   help="横向きの候補で、顔が画像のどちらを向いているか（横向きでは必須。追加工程ではユーザーの申告）")
+     p.set_defaults(fn=cmd_pick)
+diff --git a/skills/comfyui-character-design/scripts/chardesign/config.py b/skills/comfyui-character-design/scripts/chardesign/config.py
+--- a/skills/comfyui-character-design/scripts/chardesign/config.py
++++ b/skills/comfyui-character-design/scripts/chardesign/config.py
+@@ -2,7 +2,7 @@
+ 
+ 場所: ~/.config/comfyui-character-design/config.json
+ 環境変数 CHARDESIGN_CONFIG で別の場所を指定できる（テスト用）。
+ 
+-素体工程の指示文テンプレートは prompts.local.json（利用者が書く。リポジトリには入れない）。
++追加工程のローカル設定は prompts.local.json（利用者が書く。リポジトリには入れない）。
+ 環境変数 CHARDESIGN_PROMPTS で別の場所を指定できる（テスト用）。
+ """
+@@ -104,15 +104,15 @@
+ def _prompts_guide(p):
+     return (f"{p} に、利用者が定義するバリアントを書いてください。形式は "
+-            '{"basebody": {"<名前>": {"prompt": "<指示文>", "negative": "<任意>", '
++            '{"basebody": {"<名前>": {"prompt": "<文面>", "negative": "<任意>", '
+             '"mode": "fast か final（任意）", "count": 3}}} です。prompt だけが必須です。')
+ 
+ 
+ def load_basebody_variants():
+-    """指示文テンプレートのバリアント一覧を読む。なければ空の雛形を作って案内し、止まる。"""
++    """ローカル設定のバリアント一覧を読む。なければ空の雛形を作って案内し、止まる。"""
+     p = prompts_path()
+     if not p.exists():
+         p.parent.mkdir(parents=True, exist_ok=True)
+         p.write_text(json.dumps(PROMPTS_TEMPLATE, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+-        raise ValueError(f"指示文テンプレートの雛形を作りました。{_prompts_guide(p)}")
++        raise ValueError(f"ローカル設定の雛形を作りました。{_prompts_guide(p)}")
+     try:
+         data = json.loads(p.read_text(encoding="utf-8-sig"))
+@@ -126,13 +126,13 @@
+     for name, v in variants.items():
+         if not isinstance(v, dict) or set(v) - set(VARIANT_KEYS):
+             raise ValueError(f"{p} のバリアント {name} は {list(VARIANT_KEYS)} のキーで書いてください")
+         if not isinstance(v.get("prompt"), str) or not v["prompt"].strip():
+-            raise ValueError(f"{p} のバリアント {name} に prompt（指示文）を書いてください")
++            raise ValueError(f"{p} のバリアント {name} に prompt を書いてください")
+         if v.get("negative") is not None and not isinstance(v["negative"], str):
+             raise ValueError(f"{p} のバリアント {name} の negative は文字列で書いてください")
+         if v.get("mode") is not None and v["mode"] not in ("fast", "final"):
+             raise ValueError(f"{p} のバリアント {name} の mode は fast か final で書いてください")
+         c = v.get("count")
+         if c is not None and (isinstance(c, bool) or not isinstance(c, int) or c < 1):
+             raise ValueError(f"{p} のバリアント {name} の count は1以上の整数で書いてください")
+     return variants
+diff --git a/skills/comfyui-character-design/tests/test_basebody.py b/skills/comfyui-character-design/tests/test_basebody.py
+--- a/skills/comfyui-character-design/tests/test_basebody.py
++++ b/skills/comfyui-character-design/tests/test_basebody.py
+@@ -1,4 +1,4 @@
+-"""素体工程・設定ファイル・指示文テンプレートのテスト（ComfyUI なしで動く部分）。
++"""追加工程・設定ファイル・ローカル設定のテスト（ComfyUI なしで動く部分）。
+ 
+ 実行: <venv_python> -m unittest discover -s tests -v   （スキルのフォルダで）
+ """
+@@ -168,3 +168,3 @@
+-    # --- 指示文テンプレート ---
++    # --- ローカル設定 ---
+     def test_template_missing_makes_scaffold(self):
+         self.make()
+@@ -209,9 +209,23 @@
+         self.assertEqual(g["15"]["inputs"]["cfg"], 4.0)  # テンプレートの mode: final
+         for f in self.files():
+             self.assertIn(f, o)  # 候補の一覧が出力される
++
++    def test_record_has_no_prompt_and_finalize_reads_local_setting(self):
++        self.make()
++        self.run_("basebody", "c01", "--variant", "v2", "--count", "1")
++        f = self.files()[0]
++        r = self.ch().find_record("basebody-front", f)
++        self.assertNotIn("prompt", r)  # 記録に文面を残さない
++        self.assertNotIn("negative", r)
++        self.prompts.write_text(json.dumps({"basebody": {"v2": {
++            "prompt": "changed prompt", "negative": "changed negative"}}}), encoding="utf-8")
++        self.run_("basebody", "c01", "--finalize", f)
++        g = self.server.graphs[-1]
++        self.assertEqual(g["11"]["inputs"]["prompt"], "changed prompt")
++        self.assertIn("changed negative", g["13"]["inputs"]["prompt"])
+ 
+     def test_candidates_are_always_saved(self):
+         self.make()
+         self.server.color = COLORED
+         self.run_("basebody", "c01", "--variant", "v2")
+         self.assertEqual(len(self.files()), 3)  # 既定の枚数。除外されない

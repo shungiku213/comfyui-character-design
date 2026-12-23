@@ -1,4 +1,4 @@
-"""素体工程・設定ファイル・指示文テンプレートのテスト（ComfyUI なしで動く部分）。
+"""追加工程・設定ファイル・ローカル設定のテスト（ComfyUI なしで動く部分）。
 
 実行: <venv_python> -m unittest discover -s tests -v   （スキルのフォルダで）
 """
@@ -165,7 +165,7 @@ class FlowTest(unittest.TestCase):
         self.fails("turnaround", "c01", "--target", "basebody")
         self.fails("export", "c01", "--target", "basebody")
 
-    # --- 指示文テンプレート ---
+    # --- ローカル設定 ---
     def test_template_missing_makes_scaffold(self):
         self.make()
         self.prompts.unlink()
@@ -209,6 +209,20 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(g["15"]["inputs"]["cfg"], 4.0)  # テンプレートの mode: final
         for f in self.files():
             self.assertIn(f, o)  # 候補の一覧が出力される
+
+    def test_record_has_no_prompt_and_finalize_reads_local_setting(self):
+        self.make()
+        self.run_("basebody", "c01", "--variant", "v2", "--count", "1")
+        f = self.files()[0]
+        r = self.ch().find_record("basebody-front", f)
+        self.assertNotIn("prompt", r)  # 記録に文面を残さない
+        self.assertNotIn("negative", r)
+        self.prompts.write_text(json.dumps({"basebody": {"v2": {
+            "prompt": "changed prompt", "negative": "changed negative"}}}), encoding="utf-8")
+        self.run_("basebody", "c01", "--finalize", f)
+        g = self.server.graphs[-1]
+        self.assertEqual(g["11"]["inputs"]["prompt"], "changed prompt")
+        self.assertIn("changed negative", g["13"]["inputs"]["prompt"])
 
     def test_candidates_are_always_saved(self):
         self.make()
